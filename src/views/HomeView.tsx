@@ -14,18 +14,22 @@ import { PublicRoomSummary } from '../types';
 
 interface HomeViewProps {
   initialCode?: string;
+  hasAdminSession?: boolean;
   onJoinAsPlayer: (playerCode: string, name: string, teamId: string) => Promise<string | null>;
   onJoinAsAdmin: (adminCode: string) => Promise<string | null>;
   onJoinAsDisplay: (playerCode: string) => Promise<string | null>;
   onCreateRoom: (roomName: string) => Promise<string | null>;
+  onOpenAdminDashboard: () => void;
 }
 
 export const HomeView: React.FC<HomeViewProps> = ({
   initialCode = '',
+  hasAdminSession = false,
   onJoinAsPlayer,
   onJoinAsAdmin,
   onJoinAsDisplay,
   onCreateRoom,
+  onOpenAdminDashboard,
 }) => {
   const [code, setCode] = React.useState(initialCode);
   const [step, setStep] = React.useState<'enter_code' | 'pick_team'>('enter_code');
@@ -198,48 +202,61 @@ export const HomeView: React.FC<HomeViewProps> = ({
               <div className="flex-grow border-t border-slate-800" />
             </div>
 
-            {!showCreateBox ? (
+            <div className="space-y-2.5">
               <button
                 type="button"
-                onClick={() => setShowCreateBox(true)}
-                className="w-full flex items-center justify-center gap-2 rounded-2xl border border-amber-400/40 bg-amber-500/10 hover:bg-amber-500/20 px-4 py-3.5 text-sm font-extrabold text-amber-200 transition cursor-pointer"
+                onClick={onOpenAdminDashboard}
+                className="w-full flex items-center justify-center gap-2 rounded-2xl border border-amber-400/50 bg-gradient-to-r from-amber-500/20 to-orange-500/15 hover:from-amber-500/30 hover:to-orange-500/25 px-4 py-3.5 text-sm font-black text-amber-200 transition cursor-pointer"
               >
-                <PlusCircle className="h-5 w-5 text-amber-400" />
-                Crear Nueva Partida (Administrador)
+                <Shield className="h-5 w-5 text-amber-400" />
+                {hasAdminSession
+                  ? 'Abrir Mis Partidas Guardadas (Admin)'
+                  : 'Iniciar Sesión Admin (Preconfigurar Partidas)'}
               </button>
-            ) : (
-              <form onSubmit={handleCreate} className="space-y-3 rounded-2xl border border-amber-400/30 bg-slate-950/70 p-4">
-                <div className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider text-amber-300">
-                  <Shield className="h-4 w-4" />
-                  Nueva Sala de Juego
-                </div>
-                <input
-                  type="text"
-                  value={newRoomName}
-                  onChange={(e) => setNewRoomName(e.target.value)}
-                  placeholder="Nombre del evento (ej. Noche de Juegos)"
-                  maxLength={55}
-                  className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3.5 py-2.5 text-sm text-white placeholder:text-slate-500 focus:border-amber-400 focus:outline-none"
-                />
-                <div className="flex gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setShowCreateBox(false)}
-                    className="rounded-xl border border-slate-700 px-3.5 py-2.5 text-xs font-bold text-slate-300 hover:bg-slate-800 cursor-pointer"
-                  >
-                    Cancelar
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={loading}
-                    className="flex-1 flex items-center justify-center gap-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 px-4 py-2.5 text-sm font-black text-slate-950 transition cursor-pointer"
-                  >
-                    {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
-                    Crear Sala y Generar Códigos
-                  </button>
-                </div>
-              </form>
-            )}
+
+              {!showCreateBox ? (
+                <button
+                  type="button"
+                  onClick={() => setShowCreateBox(true)}
+                  className="w-full flex items-center justify-center gap-2 rounded-xl border border-slate-800 bg-slate-950/60 hover:bg-slate-800/70 px-4 py-2.5 text-xs font-bold text-slate-400 hover:text-slate-200 transition cursor-pointer"
+                >
+                  <PlusCircle className="h-4 w-4 text-slate-400" />
+                  O crear una partida rápida sin cuenta
+                </button>
+              ) : (
+                <form onSubmit={handleCreate} className="space-y-3 rounded-2xl border border-amber-400/30 bg-slate-950/70 p-4">
+                  <div className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider text-amber-300">
+                    <Shield className="h-4 w-4" />
+                    Nueva Sala Rápida
+                  </div>
+                  <input
+                    type="text"
+                    value={newRoomName}
+                    onChange={(e) => setNewRoomName(e.target.value)}
+                    placeholder="Nombre del evento (ej. Noche de Juegos)"
+                    maxLength={55}
+                    className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3.5 py-2.5 text-sm text-white placeholder:text-slate-500 focus:border-amber-400 focus:outline-none"
+                  />
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setShowCreateBox(false)}
+                      className="rounded-xl border border-slate-700 px-3.5 py-2.5 text-xs font-bold text-slate-300 hover:bg-slate-800 cursor-pointer"
+                    >
+                      Cancelar
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={loading}
+                      className="flex-1 flex items-center justify-center gap-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 px-4 py-2.5 text-sm font-black text-slate-950 transition cursor-pointer"
+                    >
+                      {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
+                      Crear Sala y Generar Códigos
+                    </button>
+                  </div>
+                </form>
+              )}
+            </div>
           </div>
         ) : (
           /* STEP 2: PLAYER NAME + TEAM SELECTION */

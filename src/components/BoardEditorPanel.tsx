@@ -10,11 +10,16 @@ import {
   RotateCcw,
   ChevronDown,
   ChevronUp,
+  Image as ImageIcon,
+  Loader2,
+  Save,
 } from 'lucide-react';
 import { Card, CardType, Category, RoomState } from '../types';
+import { normalizeExternalImageUrl, uploadLocalCardImage } from '../utils/imageUpload';
 
 interface BoardEditorPanelProps {
   room: RoomState;
+  adminToken?: string | null;
   onUpdateRoomName: (name: string) => void;
   onAddCategory: (data: { name: string; icon: string; color: string; rowPoints?: number[] }) => void;
   onUpdateCategory: (categoryId: string, patch: { name?: string; icon?: string; color?: string }) => void;
@@ -38,6 +43,7 @@ const CARD_TYPES: { value: CardType; label: string }[] = [
 
 export const BoardEditorPanel: React.FC<BoardEditorPanelProps> = ({
   room,
+  adminToken,
   onUpdateRoomName,
   onAddCategory,
   onUpdateCategory,
@@ -57,14 +63,39 @@ export const BoardEditorPanel: React.FC<BoardEditorPanelProps> = ({
   const [newCatColor, setNewCatColor] = React.useState('#6366f1');
   const [newCatPoints, setNewCatPoints] = React.useState('100,200,300,400,500');
   const [editingCard, setEditingCard] = React.useState<{ categoryId: string; card: Card } | null>(null);
+  const [uploadingImage, setUploadingImage] = React.useState(false);
+  const [uploadError, setUploadError] = React.useState<string | null>(null);
   const [importMsg, setImportMsg] = React.useState<string | null>(null);
   const fileInputRef = React.useRef<HTMLInputElement | null>(null);
+  const cardImageInputRef = React.useRef<HTMLInputElement | null>(null);
 
   React.useEffect(() => {
     setRoomTitle(room.name);
   }, [room.name]);
 
-  const handleExport = () => {
+  const handleExport = async () => {
+    try {
+      const headers: Record<string, string> = {};
+      if (adminToken) headers['Authorization'] = `Bearer ${adminToken}`;
+      if (room.adminCode) headers['x-admin-code'] = room.adminCode;
+      const res = await fetch(`/api/admin/rooms/${encodeURIComponent(room.id)}/export`, { headers });
+      if (res.ok) {
+        const fullBackup = await res.json();
+        const blob = new Blob([JSON.stringify(fullBackup, null, 2)], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        const slug = room.name.toLowerCase().replace(/[^a-z0-9]+/gi, '-').replace(/^-|-$/g, '') || room.playerCode;
+        a.download = `quizarena-${slug}.json`;
+        a.click();
+        URL.revokeObjectURL(url);
+        setImportMsg('✅ Backup completo descargado (incluye preguntas, equipos e imágenes).');
+        setTimeout(() => setImportMsg(null), 4000);
+        return;
+      }
+    } catch {
+      // fallback to simple categories export
+    }
     const dataStr = JSON.stringify(room.categories, null, 2);
     const blob = new Blob([dataStr], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
@@ -81,13 +112,39 @@ export const BoardEditorPanel: React.FC<BoardEditorPanelProps> = ({
     try {
       const text = await file.text();
       const parsed = JSON.parse(text);
-      const err = await onImportCategories(parsed);
-      setImportMsg(err ? `Error: ${err}` : '✅ Tablero importado correctamente.');
+      const cats = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.categories) ? parsed.categories : null;
+      if (!cats) {
+        setImportMsg('Error: El JSON no contiene categorías válidas.');
+      } else {
+        const err = await onImportCategories(cats);
+        setImportMsg(err ? `Error: ${err}` : '✅ Tablero e imágenes importados correctamente.');
+      }
     } catch {
       setImportMsg('Error: El archivo no es un JSON válido.');
     }
     e.target.value = '';
     setTimeout(() => setImportMsg(null), 4000);
+  };
+
+  const handleLocalImagePicked = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !editingCard) return;
+    setUploadingImage(true);
+    setUploadError(null);
+    try {
+      const url = await uploadLocalCardImage(file, {
+        adminToken,
+        adminCode: room.adminCode,
+      });
+      setEditingCard((prev) =>
+        prev ? { ...prev, card: { ...prev.card, imageUrl: url } } : null
+      );
+    } catch (err) {
+      setUploadError(err instanceof Error ? err.message : 'Error al subir la imagen.');
+    } finally {
+      setUploadingImage(false);
+    }
   };
 
   const handleCreateCategory = (e: React.FormEvent) => {
@@ -109,6 +166,11 @@ export const BoardEditorPanel: React.FC<BoardEditorPanelProps> = ({
   const handleSaveCardEdit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingCard) return;
+    const rawUrl = editingCard.card.imageUrl?.trim() || '';
+    const finalUrl = rawUrl.startsWith('/uploads/') || rawUrl.startsWith('data:')
+      ? rawUrl
+      : normalizeExternalImageUrl(rawUrl);
+
     onUpdateCard(editingCard.categoryId, editingCard.card.id, {
       title: editingCard.card.title,
       prompt: editingCard.card.prompt,
@@ -117,8 +179,9 @@ export const BoardEditorPanel: React.FC<BoardEditorPanelProps> = ({
       points: Number(editingCard.card.points) || 100,
       type: editingCard.card.type,
       timeLimitSeconds: Number(editingCard.card.timeLimitSeconds) || 0,
-      imageUrl: editingCard.card.imageUrl || undefined,
+      imageUrl: finalUrl || undefined,
     });
+    setUploadError(null);
     setEditingCard(null);
   };
 
@@ -153,8 +216,8 @@ export const BoardEditorPanel: React.FC<BoardEditorPanelProps> = ({
             onClick={handleExport}
             className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800 hover:bg-slate-700 px-3 py-2 text-xs font-bold text-slate-200 cursor-pointer"
           >
-            <Download className="h-3.5 w-3.5" />
-            Exportar Tablero (JSON)
+            <Save className="h-3.5 w-3.5 text-emerald-400" />
+            Exportar Backup Completo (JSON + Imágenes)
           </button>
           <button
             type="button"
@@ -335,6 +398,15 @@ export const BoardEditorPanel: React.FC<BoardEditorPanelProps> = ({
                             <span className="font-bold text-sm text-white truncate">
                               {card.title}
                             </span>
+                            {card.imageUrl && (
+                              <span
+                                title="Esta tarjeta tiene imagen"
+                                className="inline-flex items-center gap-0.5 rounded bg-indigo-500/20 border border-indigo-400/40 px-1.5 py-0.5 text-[10px] font-bold text-indigo-300"
+                              >
+                                <ImageIcon className="h-3 w-3" />
+                                Img
+                              </span>
+                            )}
                             {card.status !== 'hidden' && (
                               <span className="rounded-full bg-slate-800 px-2 py-0.5 text-[10px] font-bold uppercase text-slate-400">
                                 {card.status}
@@ -511,30 +583,93 @@ export const BoardEditorPanel: React.FC<BoardEditorPanelProps> = ({
               />
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              <div>
-                <label className="block text-[11px] font-bold uppercase text-slate-400 mb-1">
-                  Pista (Opcional)
+            <div>
+              <label className="block text-[11px] font-bold uppercase text-slate-400 mb-1">
+                Pista (Opcional)
+              </label>
+              <input
+                type="text"
+                value={editingCard.card.hint || ''}
+                onChange={(e) =>
+                  setEditingCard({
+                    ...editingCard,
+                    card: { ...editingCard.card, hint: e.target.value },
+                  })
+                }
+                className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
+              />
+            </div>
+
+            {/* Local Image Upload + Preview + Optional URL */}
+            <div className="rounded-2xl border border-slate-800 bg-slate-950/70 p-3 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="text-[11px] font-bold uppercase text-indigo-300 flex items-center gap-1.5">
+                  <ImageIcon className="h-3.5 w-3.5" />
+                  Imagen de la Tarjeta (Opcional)
                 </label>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={uploadingImage}
+                    onClick={() => cardImageInputRef.current?.click()}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 px-3 py-1.5 text-xs font-extrabold text-white cursor-pointer"
+                  >
+                    {uploadingImage ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Upload className="h-3.5 w-3.5" />
+                    )}
+                    {uploadingImage ? 'Subiendo...' : 'Subir desde mi equipo / móvil'}
+                  </button>
+                  {editingCard.card.imageUrl && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setEditingCard({
+                          ...editingCard,
+                          card: { ...editingCard.card, imageUrl: '' },
+                        })
+                      }
+                      className="rounded-lg bg-rose-950/80 hover:bg-rose-800 border border-rose-500/40 px-2.5 py-1.5 text-xs font-bold text-rose-200 cursor-pointer"
+                    >
+                      Quitar
+                    </button>
+                  )}
+                </div>
                 <input
-                  type="text"
-                  value={editingCard.card.hint || ''}
-                  onChange={(e) =>
-                    setEditingCard({
-                      ...editingCard,
-                      card: { ...editingCard.card, hint: e.target.value },
-                    })
-                  }
-                  className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
+                  ref={cardImageInputRef}
+                  type="file"
+                  accept="image/*"
+                  onChange={handleLocalImagePicked}
+                  className="hidden"
                 />
               </div>
+
+              {uploadError && (
+                <div className="rounded-lg bg-rose-500/15 border border-rose-500/40 px-2.5 py-1.5 text-xs font-semibold text-rose-200">
+                  {uploadError}
+                </div>
+              )}
+
+              {editingCard.card.imageUrl && (
+                <div className="overflow-hidden rounded-xl border border-slate-700 bg-slate-900 flex justify-center max-h-44">
+                  <img
+                    src={
+                      editingCard.card.imageUrl.startsWith('/uploads/') ||
+                      editingCard.card.imageUrl.startsWith('data:')
+                        ? editingCard.card.imageUrl
+                        : normalizeExternalImageUrl(editingCard.card.imageUrl)
+                    }
+                    alt="Vista previa"
+                    className="max-h-44 object-contain"
+                  />
+                </div>
+              )}
+
               <div>
-                <label className="block text-[11px] font-bold uppercase text-slate-400 mb-1">
-                  URL de Imagen (Opcional)
-                </label>
                 <input
-                  type="url"
-                  placeholder="https://..."
+                  type="text"
+                  placeholder="O pega una URL externa (Google Drive soportado automáticamente)"
                   value={editingCard.card.imageUrl || ''}
                   onChange={(e) =>
                     setEditingCard({
@@ -542,7 +677,7 @@ export const BoardEditorPanel: React.FC<BoardEditorPanelProps> = ({
                       card: { ...editingCard.card, imageUrl: e.target.value },
                     })
                   }
-                  className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
+                  className="w-full rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-[11px] text-slate-300 placeholder:text-slate-600"
                 />
               </div>
             </div>

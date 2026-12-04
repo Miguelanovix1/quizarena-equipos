@@ -9,12 +9,34 @@ import { Server, Socket } from 'socket.io';
 import { GameManager } from './gameEngine.js';
 import { loadRoomsFromDisk, scheduleSaveRooms } from './storage.js';
 import { RoomState } from './types.js';
+import {
+  isAdminConfigured,
+  loginAdminAccount,
+  logoutAdminToken,
+  setupAdminAccount,
+  verifyAdminToken,
+} from './auth.js';
+import {
+  UPLOADS_DIR,
+  embedLocalImagesInCategories,
+  ensureUploadsDir,
+  saveBase64Image,
+} from './uploads.js';
 
 const PORT = Number(process.env.PORT || 3000);
 const app = express();
 app.set('trust proxy', 1);
 app.use(cors());
-app.use(express.json({ limit: '5mb' }));
+app.use(express.json({ limit: '15mb' }));
+
+// Serve uploaded local card images cleanly with long cache
+ensureUploadsDir();
+app.use(
+  '/uploads',
+  express.static(UPLOADS_DIR, {
+    maxAge: '30d',
+  })
+);
 
 const server = http.createServer(app);
 const io = new Server(server, {
@@ -178,6 +200,178 @@ app.get('/api/rooms/lookup/:code', (req, res) => {
     role: match.role,
     summary: manager.getPublicSummary(match.room),
   });
+});
+
+// ===================== ORGANIZER AUTH & SAVED ROOMS =====================
+
+function extractBearerToken(req: express.Request): string | null {
+  const h = String(req.headers.authorization || '');
+  if (h.toLowerCase().startsWith('bearer ')) {
+    return h.slice(7).trim();
+  }
+  return null;
+}
+
+function requireOrganizer(req: express.Request, res: express.Response): { username: string } | null {
+  const token = extractBearerToken(req);
+  const user = verifyAdminToken(token);
+  if (!user) {
+    res.status(401).json({ error: 'Sesión de administrador no válida o expirada.' });
+    return null;
+  }
+  return user;
+}
+
+app.get('/api/admin/auth/status', (req, res) => {
+  const configured = isAdminConfigured();
+  const user = verifyAdminToken(extractBearerToken(req));
+  res.json({
+    configured,
+    authenticated: Boolean(user),
+    username: user?.username ?? null,
+  });
+});
+
+app.post('/api/admin/auth/setup', (req, res) => {
+  const username = String(req.body?.username || '');
+  const password = String(req.body?.password || '');
+  const result = setupAdminAccount(username, password);
+  if (result.error) {
+    res.status(400).json({ error: result.error });
+    return;
+  }
+  res.json({ ok: true, token: result.token, username: result.username });
+});
+
+app.post('/api/admin/auth/login', (req, res) => {
+  const username = String(req.body?.username || '');
+  const password = String(req.body?.password || '');
+  const result = loginAdminAccount(username, password);
+  if (result.error) {
+    res.status(401).json({ error: result.error });
+    return;
+  }
+  res.json({ ok: true, token: result.token, username: result.username });
+});
+
+app.post('/api/admin/auth/logout', (req, res) => {
+  logoutAdminToken(extractBearerToken(req));
+  res.json({ ok: true });
+});
+
+app.get('/api/admin/rooms', (req, res) => {
+  if (!requireOrganizer(req, res)) return;
+  const rooms = manager
+    .getAllRooms()
+    .sort((a, b) => b.createdAt - a.createdAt)
+    .map((r) => ({
+      id: r.id,
+      name: r.name,
+      playerCode: r.playerCode,
+      adminCode: r.adminCode,
+      phase: r.phase,
+      createdAt: r.createdAt,
+      teamCount: r.teams.length,
+      playerCount: r.players.length,
+      categoryCount: r.categories.length,
+      cardCount: r.categories.reduce((acc, c) => acc + c.cards.length, 0),
+    }));
+  res.json({ rooms });
+});
+
+app.post('/api/admin/rooms/:id/duplicate', (req, res) => {
+  if (!requireOrganizer(req, res)) return;
+  const name = typeof req.body?.name === 'string' ? req.body.name : undefined;
+  const result = manager.duplicateRoom(String(req.params.id), name);
+  if (result.error || !result.room) {
+    res.status(404).json({ error: result.error || 'No se pudo duplicar.' });
+    return;
+  }
+  res.json({
+    ok: true,
+    room: {
+      id: result.room.id,
+      name: result.room.name,
+      playerCode: result.room.playerCode,
+      adminCode: result.room.adminCode,
+    },
+  });
+});
+
+app.delete('/api/admin/rooms/:id', (req, res) => {
+  if (!requireOrganizer(req, res)) return;
+  const ok = manager.deleteRoom(String(req.params.id));
+  if (!ok) {
+    res.status(404).json({ error: 'Partida no encontrada.' });
+    return;
+  }
+  scheduleSaveRooms(() => manager.getAllRooms());
+  res.json({ ok: true });
+});
+
+app.get('/api/admin/rooms/:id/export', (req, res) => {
+  const tokenUser = verifyAdminToken(extractBearerToken(req));
+  const adminCodeHeader = String(req.headers['x-admin-code'] || '');
+  const room = manager.getRoomById(String(req.params.id));
+  if (!room) {
+    res.status(404).json({ error: 'Partida no encontrada.' });
+    return;
+  }
+  if (!tokenUser && room.adminCode.toUpperCase() !== adminCodeHeader.trim().toUpperCase()) {
+    res.status(401).json({ error: 'No autorizado.' });
+    return;
+  }
+  res.json({
+    format: 'quizarena-full-room-v1',
+    exportedAt: Date.now(),
+    name: room.name,
+    settings: room.settings,
+    teams: room.teams.map((t) => ({
+      name: t.name,
+      color: t.color,
+      emoji: t.emoji,
+    })),
+    categories: embedLocalImagesInCategories(room.categories),
+  });
+});
+
+app.post('/api/admin/rooms/import', (req, res) => {
+  if (!requireOrganizer(req, res)) return;
+  const result = manager.importFullRoom(req.body || {});
+  if (result.error || !result.room) {
+    res.status(400).json({ error: result.error || 'No se pudo importar la partida.' });
+    return;
+  }
+  res.json({
+    ok: true,
+    room: {
+      id: result.room.id,
+      name: result.room.name,
+      playerCode: result.room.playerCode,
+      adminCode: result.room.adminCode,
+    },
+  });
+});
+
+// ===================== LOCAL IMAGE UPLOAD =====================
+
+app.post('/api/uploads', (req, res) => {
+  const tokenUser = verifyAdminToken(extractBearerToken(req));
+  const adminCodeHeader = String(req.headers['x-admin-code'] || '').trim();
+  const validRoomAdmin = adminCodeHeader ? Boolean(manager.findRoomByAdminCode(adminCodeHeader)) : false;
+
+  if (!tokenUser && !validRoomAdmin) {
+    res.status(401).json({ error: 'Solo los administradores pueden subir imágenes.' });
+    return;
+  }
+
+  const dataUrl = String(req.body?.dataUrl || '');
+  const saved = saveBase64Image(dataUrl);
+  if (saved.error || !saved.url) {
+    res.status(400).json({ error: saved.error || 'Error al guardar la imagen.' });
+    return;
+  }
+  res.json({ ok: true, url: saved.url });
 });
 
 // ===================== SOCKET.IO =====================

@@ -20,6 +20,7 @@ import {
   History,
   Shield,
   Hand,
+  FolderOpen,
 } from 'lucide-react';
 import { Card, Category, GameSettings, RoomState } from '../types';
 import { GameBoard } from '../components/GameBoard';
@@ -69,7 +70,9 @@ export interface AdminActions {
 interface AdminViewProps {
   room: RoomState;
   serverOffsetMs: number;
+  adminToken?: string | null;
   actions: AdminActions;
+  onOpenDashboard?: () => void;
   onLeave: () => void;
 }
 
@@ -79,11 +82,13 @@ const TEAM_EMOJIS = ['🔥', '🌊', '🌿', '⚡', '🦁', '🐉', '🚀', '�
 export const AdminView: React.FC<AdminViewProps> = ({
   room,
   serverOffsetMs,
+  adminToken,
   actions,
+  onOpenDashboard,
   onLeave,
 }) => {
   const [tab, setTab] = React.useState<'live' | 'teams' | 'editor' | 'settings'>('live');
-  const [qrOpen, setQrOpen] = React.useState(room.phase === 'lobby');
+  const [qrOpen, setQrOpen] = React.useState(false);
   const [muted, setMuted] = React.useState(sound.isMuted());
 
   // Manual battle launcher state on Live tab
@@ -181,6 +186,17 @@ export const AdminView: React.FC<AdminViewProps> = ({
 
           {/* Right Quick Actions */}
           <div className="flex items-center gap-1.5">
+            {onOpenDashboard && (
+              <button
+                type="button"
+                onClick={onOpenDashboard}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 hover:bg-slate-800 px-3 py-2 text-xs font-extrabold text-slate-200 transition cursor-pointer"
+                title="Volver a Mis Partidas Guardadas"
+              >
+                <FolderOpen className="h-4 w-4 text-amber-300" />
+                <span className="hidden lg:inline">Mis Partidas</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setQrOpen(true)}
@@ -772,6 +788,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
         {tab === 'editor' && (
           <BoardEditorPanel
             room={room}
+            adminToken={adminToken}
             onUpdateRoomName={actions.updateRoomName}
             onAddCategory={actions.addCategory}
             onUpdateCategory={actions.updateCategory}

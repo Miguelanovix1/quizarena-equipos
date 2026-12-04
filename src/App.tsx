@@ -5,8 +5,27 @@ import { HomeView } from './views/HomeView';
 import { PlayerView } from './views/PlayerView';
 import { AdminActions, AdminView } from './views/AdminView';
 import { DisplayView } from './views/DisplayView';
+import { AdminDashboardView } from './views/AdminDashboardView';
 
 const SESSION_KEY = 'qa_session_v1';
+const ADMIN_TOKEN_KEY = 'qa_admin_token_v1';
+
+function loadAdminToken(): string | null {
+  try {
+    return localStorage.getItem(ADMIN_TOKEN_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function saveAdminToken(token: string | null): void {
+  try {
+    if (!token) localStorage.removeItem(ADMIN_TOKEN_KEY);
+    else localStorage.setItem(ADMIN_TOKEN_KEY, token);
+  } catch {
+    // ignore
+  }
+}
 
 function loadSession(): SavedSession | null {
   try {
@@ -34,6 +53,13 @@ export function App() {
   const [connected, setConnected] = React.useState<boolean>(false);
   const [serverOffsetMs, setServerOffsetMs] = React.useState<number>(0);
   const [globalBanner, setGlobalBanner] = React.useState<string | null>(null);
+  const [adminToken, setAdminTokenState] = React.useState<string | null>(loadAdminToken);
+  const [showAdminDashboard, setShowAdminDashboard] = React.useState<boolean>(false);
+
+  const handleAdminTokenChange = React.useCallback((token: string | null) => {
+    setAdminTokenState(token);
+    saveAdminToken(token);
+  }, []);
 
   const urlParams = React.useMemo(() => {
     if (typeof window === 'undefined') return { code: '', display: '' };
@@ -103,6 +129,7 @@ export function App() {
             };
             sessionRef.current = nextSession;
             saveSession(nextSession);
+            setShowAdminDashboard(false);
             setRole('admin');
             applyRoomState(res.state);
             resolve(null);
@@ -364,18 +391,34 @@ export function App() {
       )}
 
       {!role || !room ? (
-        <HomeView
-          initialCode={urlParams.code}
-          onJoinAsPlayer={(c, n, t) => joinAsPlayer(c, n, t)}
-          onJoinAsAdmin={joinAsAdmin}
-          onJoinAsDisplay={joinAsDisplay}
-          onCreateRoom={createRoom}
-        />
+        showAdminDashboard ? (
+          <AdminDashboardView
+            adminToken={adminToken}
+            onTokenChange={handleAdminTokenChange}
+            onOpenRoomAsAdmin={joinAsAdmin}
+            onBackHome={() => setShowAdminDashboard(false)}
+          />
+        ) : (
+          <HomeView
+            initialCode={urlParams.code}
+            hasAdminSession={Boolean(adminToken)}
+            onJoinAsPlayer={(c, n, t) => joinAsPlayer(c, n, t)}
+            onJoinAsAdmin={joinAsAdmin}
+            onJoinAsDisplay={joinAsDisplay}
+            onCreateRoom={createRoom}
+            onOpenAdminDashboard={() => setShowAdminDashboard(true)}
+          />
+        )
       ) : role === 'admin' ? (
         <AdminView
           room={room}
           serverOffsetMs={serverOffsetMs}
+          adminToken={adminToken}
           actions={adminActions}
+          onOpenDashboard={() => {
+            handleLeave();
+            setShowAdminDashboard(true);
+          }}
           onLeave={handleLeave}
         />
       ) : role === 'display' ? (

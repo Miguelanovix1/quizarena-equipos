@@ -17,6 +17,7 @@ import {
   createDefaultSettings,
   createDefaultTeams,
 } from './defaultData.js';
+import { materializeDataImagesInCategories } from './uploads.js';
 
 function uid(prefix = ''): string {
   return `${prefix}${crypto.randomBytes(4).toString('hex')}`;
@@ -1371,30 +1372,32 @@ export class GameManager {
     if (!Array.isArray(categories) || categories.length === 0) {
       return { error: 'El JSON debe contener un array de categorías válido.' };
     }
-    const sanitized: Category[] = categories.map((cat, idx) => {
-      const catId = cat.id || uid(`cat-${idx}-`);
-      return {
-        id: catId,
-        name: String(cat.name || `Categoría ${idx + 1}`).slice(0, 32),
-        icon: String(cat.icon || '🎲'),
-        color: String(cat.color || '#6366f1'),
-        cards: Array.isArray(cat.cards)
-          ? cat.cards.map((c, cIdx) => ({
-              id: c.id || uid(`card-${cIdx}-`),
-              categoryId: catId,
-              points: Number(c.points) || (cIdx + 1) * 100,
-              title: String(c.title || `Reto ${(cIdx + 1) * 100}`),
-              prompt: String(c.prompt || ''),
-              hint: c.hint ? String(c.hint) : '',
-              answer: String(c.answer || ''),
-              type: c.type || 'question',
-              timeLimitSeconds: c.timeLimitSeconds ? Number(c.timeLimitSeconds) : 45,
-              imageUrl: c.imageUrl ? String(c.imageUrl) : undefined,
-              status: 'hidden',
-            }))
-          : [],
-      };
-    });
+    const sanitized: Category[] = materializeDataImagesInCategories(
+      categories.map((cat, idx) => {
+        const catId = cat.id || uid(`cat-${idx}-`);
+        return {
+          id: catId,
+          name: String(cat.name || `Categoría ${idx + 1}`).slice(0, 32),
+          icon: String(cat.icon || '🎲'),
+          color: String(cat.color || '#6366f1'),
+          cards: Array.isArray(cat.cards)
+            ? cat.cards.map((c, cIdx) => ({
+                id: c.id || uid(`card-${cIdx}-`),
+                categoryId: catId,
+                points: Number(c.points) || (cIdx + 1) * 100,
+                title: String(c.title || `Reto ${(cIdx + 1) * 100}`),
+                prompt: String(c.prompt || ''),
+                hint: c.hint ? String(c.hint) : '',
+                answer: String(c.answer || ''),
+                type: c.type || 'question',
+                timeLimitSeconds: c.timeLimitSeconds ? Number(c.timeLimitSeconds) : 45,
+                imageUrl: c.imageUrl ? String(c.imageUrl) : undefined,
+                status: 'hidden',
+              }))
+            : [],
+        };
+      })
+    );
     this.clearTimers(roomId);
     room.categories = sanitized;
     room.activeCard = null;
@@ -1406,5 +1409,84 @@ export class GameManager {
     this.pushHistory(room, 'system', `Tablero importado (${sanitized.length} categorías).`);
     this.emit(room);
     return {};
+  }
+
+  public duplicateRoom(sourceRoomId: string, customName?: string): { room?: RoomState; error?: string } {
+    const src = this.rooms.get(sourceRoomId);
+    if (!src) return { error: 'Partida no encontrada.' };
+
+    const clone = this.createRoom(customName?.trim() || `${src.name} (Copia)`);
+    clone.settings = { ...src.settings };
+    clone.teams = src.teams.map((t) => ({
+      ...t,
+      id: uid('team-'),
+      score: 0,
+      cardsWon: 0,
+      battlesWon: 0,
+      battlesLost: 0,
+    }));
+    clone.categories = src.categories.map((cat) => {
+      const newCatId = uid('cat-');
+      return {
+        ...cat,
+        id: newCatId,
+        cards: cat.cards.map((c) => ({
+          ...c,
+          id: uid('card-'),
+          categoryId: newCatId,
+          status: 'hidden',
+          wonByTeamId: null,
+          wasBattle: false,
+          awardedPoints: undefined,
+        })),
+      };
+    });
+    this.pushHistory(clone, 'system', `Partida duplicada desde "${src.name}".`);
+    this.emit(clone);
+    return { room: clone };
+  }
+
+  public deleteRoom(roomId: string): boolean {
+    const room = this.rooms.get(roomId);
+    if (!room) return false;
+    this.clearTimers(roomId);
+    this.rooms.delete(roomId);
+    // Notify persistence layer via dummy emit on another room or caller handles save
+    return true;
+  }
+
+  public importFullRoom(payload: {
+    name?: string;
+    teams?: Team[];
+    categories?: Category[];
+    settings?: Partial<GameSettings>;
+  }): { room?: RoomState; error?: string } {
+    if (!payload || !Array.isArray(payload.categories) || payload.categories.length === 0) {
+      return { error: 'El archivo de respaldo no contiene categorías válidas.' };
+    }
+    const created = this.createRoom(payload.name?.trim() || 'Partida Importada');
+    if (payload.settings && typeof payload.settings === 'object') {
+      created.settings = { ...created.settings, ...payload.settings };
+    }
+    if (Array.isArray(payload.teams) && payload.teams.length >= 2) {
+      created.teams = payload.teams.map((t, i) => ({
+        id: uid('team-'),
+        name: String(t.name || `Equipo ${i + 1}`).slice(0, 30),
+        color: String(t.color || '#6366f1'),
+        emoji: String(t.emoji || '⭐'),
+        score: 0,
+        cardsWon: 0,
+        battlesWon: 0,
+        battlesLost: 0,
+      }));
+    }
+    const res = this.importCategories(created.id, payload.categories);
+    if (res.error) {
+      this.rooms.delete(created.id);
+      return { error: res.error };
+    }
+    this.pushHistory(created, 'system', `Partida "${created.name}" importada desde archivo.`);
+    this.emit(created);
+    return { room: created };
   }
 }
