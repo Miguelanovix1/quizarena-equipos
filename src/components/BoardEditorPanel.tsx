@@ -179,7 +179,7 @@ export const BoardEditorPanel: React.FC<BoardEditorPanelProps> = ({
       points: Number(editingCard.card.points) || 100,
       type: editingCard.card.type,
       timeLimitSeconds: Number(editingCard.card.timeLimitSeconds) || 0,
-      imageUrl: finalUrl || undefined,
+      imageUrl: finalUrl || '',
     });
     setUploadError(null);
     setEditingCard(null);

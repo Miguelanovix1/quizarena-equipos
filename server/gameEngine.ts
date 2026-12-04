@@ -1339,6 +1339,9 @@ export class GameManager {
       id: found.card.id,
       categoryId: found.card.categoryId,
     });
+    if ('imageUrl' in patch && !String(patch.imageUrl || '').trim()) {
+      delete found.card.imageUrl;
+    }
     if (patch.points !== undefined) {
       found.category.cards.sort((a, b) => a.points - b.points);
     }
