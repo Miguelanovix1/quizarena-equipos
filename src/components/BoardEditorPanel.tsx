@@ -1,0 +1,571 @@
+import React from 'react';
+import {
+  Plus,
+  Trash2,
+  Edit3,
+  Download,
+  Upload,
+  Check,
+  X,
+  RotateCcw,
+  ChevronDown,
+  ChevronUp,
+} from 'lucide-react';
+import { Card, CardType, Category, RoomState } from '../types';
+
+interface BoardEditorPanelProps {
+  room: RoomState;
+  onUpdateRoomName: (name: string) => void;
+  onAddCategory: (data: { name: string; icon: string; color: string; rowPoints?: number[] }) => void;
+  onUpdateCategory: (categoryId: string, patch: { name?: string; icon?: string; color?: string }) => void;
+  onDeleteCategory: (categoryId: string) => void;
+  onAddCard: (categoryId: string, card: Partial<Card>) => void;
+  onUpdateCard: (categoryId: string, cardId: string, patch: Partial<Card>) => void;
+  onDeleteCard: (categoryId: string, cardId: string) => void;
+  onResetCard: (categoryId: string, cardId: string) => void;
+  onImportCategories: (categories: Category[]) => Promise<string | null>;
+}
+
+const COLOR_PRESETS = ['#3b82f6', '#a855f7', '#ec4899', '#f59e0b', '#10b981', '#ef4444', '#06b6d4', '#6366f1'];
+const ICON_PRESETS = ['🌍', '🧩', '🎯', '🎬', '🤝', '🧪', '🎵', '⚽', '🧠', '🔥', '🎲', '🎨'];
+const CARD_TYPES: { value: CardType; label: string }[] = [
+  { value: 'question', label: '❓ Pregunta' },
+  { value: 'riddle', label: '🧩 Acertijo' },
+  { value: 'challenge', label: '🎯 Miniprueba' },
+  { value: 'speed', label: '⚡ Rapidez' },
+  { value: 'creative', label: '🎭 Creatividad' },
+];
+
+export const BoardEditorPanel: React.FC<BoardEditorPanelProps> = ({
+  room,
+  onUpdateRoomName,
+  onAddCategory,
+  onUpdateCategory,
+  onDeleteCategory,
+  onAddCard,
+  onUpdateCard,
+  onDeleteCard,
+  onResetCard,
+  onImportCategories,
+}) => {
+  const [roomTitle, setRoomTitle] = React.useState(room.name);
+  const [expandedCatId, setExpandedCatId] = React.useState<string | null>(
+    room.categories[0]?.id ?? null
+  );
+  const [newCatName, setNewCatName] = React.useState('');
+  const [newCatIcon, setNewCatIcon] = React.useState('🧠');
+  const [newCatColor, setNewCatColor] = React.useState('#6366f1');
+  const [newCatPoints, setNewCatPoints] = React.useState('100,200,300,400,500');
+  const [editingCard, setEditingCard] = React.useState<{ categoryId: string; card: Card } | null>(null);
+  const [importMsg, setImportMsg] = React.useState<string | null>(null);
+  const fileInputRef = React.useRef<HTMLInputElement | null>(null);
+
+  React.useEffect(() => {
+    setRoomTitle(room.name);
+  }, [room.name]);
+
+  const handleExport = () => {
+    const dataStr = JSON.stringify(room.categories, null, 2);
+    const blob = new Blob([dataStr], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `tablero-${room.playerCode}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text);
+      const err = await onImportCategories(parsed);
+      setImportMsg(err ? `Error: ${err}` : '✅ Tablero importado correctamente.');
+    } catch {
+      setImportMsg('Error: El archivo no es un JSON válido.');
+    }
+    e.target.value = '';
+    setTimeout(() => setImportMsg(null), 4000);
+  };
+
+  const handleCreateCategory = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newCatName.trim()) return;
+    const pts = newCatPoints
+      .split(',')
+      .map((s) => Number(s.trim()))
+      .filter((n) => Number.isFinite(n) && n > 0);
+    onAddCategory({
+      name: newCatName.trim(),
+      icon: newCatIcon,
+      color: newCatColor,
+      rowPoints: pts.length > 0 ? pts : [100, 200, 300, 400, 500],
+    });
+    setNewCatName('');
+  };
+
+  const handleSaveCardEdit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingCard) return;
+    onUpdateCard(editingCard.categoryId, editingCard.card.id, {
+      title: editingCard.card.title,
+      prompt: editingCard.card.prompt,
+      hint: editingCard.card.hint,
+      answer: editingCard.card.answer,
+      points: Number(editingCard.card.points) || 100,
+      type: editingCard.card.type,
+      timeLimitSeconds: Number(editingCard.card.timeLimitSeconds) || 0,
+      imageUrl: editingCard.card.imageUrl || undefined,
+    });
+    setEditingCard(null);
+  };
+
+  return (
+    <div className="space-y-5">
+      {/* Room Name + Import/Export */}
+      <div className="rounded-2xl border border-slate-800 bg-slate-900/90 p-4 space-y-3">
+        <div className="flex flex-wrap items-end gap-2">
+          <div className="flex-1 min-w-[200px]">
+            <label className="block text-xs font-extrabold uppercase text-slate-400 mb-1">
+              Nombre de la Partida
+            </label>
+            <input
+              type="text"
+              value={roomTitle}
+              onChange={(e) => setRoomTitle(e.target.value)}
+              className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm font-bold text-white focus:border-indigo-500 focus:outline-none"
+            />
+          </div>
+          <button
+            type="button"
+            onClick={() => onUpdateRoomName(roomTitle)}
+            className="rounded-xl bg-indigo-600 hover:bg-indigo-500 px-4 py-2 text-sm font-bold text-white cursor-pointer"
+          >
+            Guardar título
+          </button>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-800">
+          <button
+            type="button"
+            onClick={handleExport}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800 hover:bg-slate-700 px-3 py-2 text-xs font-bold text-slate-200 cursor-pointer"
+          >
+            <Download className="h-3.5 w-3.5" />
+            Exportar Tablero (JSON)
+          </button>
+          <button
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800 hover:bg-slate-700 px-3 py-2 text-xs font-bold text-slate-200 cursor-pointer"
+          >
+            <Upload className="h-3.5 w-3.5" />
+            Importar Tablero (JSON)
+          </button>
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="application/json"
+            onChange={handleImportFile}
+            className="hidden"
+          />
+          {importMsg && <span className="text-xs font-bold text-amber-300">{importMsg}</span>}
+        </div>
+      </div>
+
+      {/* Add Category Form */}
+      <form
+        onSubmit={handleCreateCategory}
+        className="rounded-2xl border border-slate-800 bg-slate-900/90 p-4 space-y-3"
+      >
+        <div className="text-xs font-black uppercase tracking-wider text-indigo-300">
+          + Añadir Nueva Columna / Categoría
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+          <input
+            type="text"
+            value={newCatName}
+            onChange={(e) => setNewCatName(e.target.value)}
+            placeholder="Ej. Deportes, Ciencia..."
+            className="rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white placeholder:text-slate-500 focus:border-indigo-500 focus:outline-none"
+          />
+          <input
+            type="text"
+            value={newCatPoints}
+            onChange={(e) => setNewCatPoints(e.target.value)}
+            placeholder="Puntos: 100,200,300,400,500"
+            className="rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm font-mono text-white placeholder:text-slate-500 focus:border-indigo-500 focus:outline-none"
+          />
+          <button
+            type="submit"
+            disabled={!newCatName.trim()}
+            className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 px-4 py-2 text-sm font-extrabold text-white cursor-pointer"
+          >
+            <Plus className="h-4 w-4" />
+            Crear Categoría
+          </button>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="flex items-center gap-1 flex-wrap">
+            {ICON_PRESETS.map((ic) => (
+              <button
+                key={ic}
+                type="button"
+                onClick={() => setNewCatIcon(ic)}
+                className={`h-8 w-8 rounded-lg text-base flex items-center justify-center cursor-pointer border ${
+                  newCatIcon === ic ? 'border-white bg-indigo-600/40' : 'border-slate-800 bg-slate-950'
+                }`}
+              >
+                {ic}
+              </button>
+            ))}
+          </div>
+          <div className="flex items-center gap-1.5">
+            {COLOR_PRESETS.map((col) => (
+              <button
+                key={col}
+                type="button"
+                onClick={() => setNewCatColor(col)}
+                className={`h-6 w-6 rounded-full cursor-pointer border-2 ${
+                  newCatColor === col ? 'border-white scale-110' : 'border-transparent'
+                }`}
+                style={{ backgroundColor: col }}
+              />
+            ))}
+          </div>
+        </div>
+      </form>
+
+      {/* Categories & Cards Accordion */}
+      <div className="space-y-3">
+        {room.categories.map((cat) => {
+          const isOpen = expandedCatId === cat.id;
+          return (
+            <div
+              key={cat.id}
+              className="rounded-2xl border border-slate-800 bg-slate-900/90 overflow-hidden"
+            >
+              <div
+                className="flex items-center justify-between gap-2 px-4 py-3 cursor-pointer hover:bg-slate-800/40 transition"
+                onClick={() => setExpandedCatId(isOpen ? null : cat.id)}
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <span
+                    className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-lg"
+                    style={{ backgroundColor: `${cat.color}44`, border: `1.5px solid ${cat.color}` }}
+                  >
+                    {cat.icon}
+                  </span>
+                  <div className="min-w-0">
+                    <div className="font-extrabold text-white truncate">{cat.name}</div>
+                    <div className="text-xs text-slate-400">{cat.cards.length} tarjetas</div>
+                  </div>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  {room.categories.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        if (confirm(`¿Eliminar la categoría "${cat.name}" y todas sus tarjetas?`)) {
+                          onDeleteCategory(cat.id);
+                        }
+                      }}
+                      className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-500/20 hover:text-rose-300 cursor-pointer"
+                      title="Eliminar categoría"
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </button>
+                  )}
+                  {isOpen ? (
+                    <ChevronUp className="h-5 w-5 text-slate-400" />
+                  ) : (
+                    <ChevronDown className="h-5 w-5 text-slate-400" />
+                  )}
+                </div>
+              </div>
+
+              {isOpen && (
+                <div className="border-t border-slate-800 p-4 space-y-3 bg-slate-950/50">
+                  {/* Category inline name/color edit */}
+                  <div className="flex flex-wrap items-center gap-2">
+                    <input
+                      type="text"
+                      value={cat.name}
+                      onChange={(e) => onUpdateCategory(cat.id, { name: e.target.value })}
+                      className="flex-1 min-w-[160px] rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-sm font-bold text-white"
+                    />
+                    <input
+                      type="text"
+                      value={cat.icon}
+                      onChange={(e) => onUpdateCategory(cat.id, { icon: e.target.value })}
+                      className="w-14 text-center rounded-lg border border-slate-700 bg-slate-900 px-2 py-1.5 text-sm"
+                    />
+                    <input
+                      type="color"
+                      value={cat.color}
+                      onChange={(e) => onUpdateCategory(cat.id, { color: e.target.value })}
+                      className="h-9 w-11 rounded-lg border border-slate-700 bg-slate-900 cursor-pointer"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => onAddCard(cat.id, {})}
+                      className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 px-3 py-1.5 text-xs font-extrabold text-white cursor-pointer"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      Añadir Tarjeta
+                    </button>
+                  </div>
+
+                  {/* Cards List */}
+                  <div className="space-y-2">
+                    {cat.cards.map((card) => (
+                      <div
+                        key={card.id}
+                        className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-900/90 p-3"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-2">
+                            <span className="rounded-md bg-amber-500/20 border border-amber-400/40 px-2 py-0.5 font-mono text-xs font-black text-amber-300">
+                              {card.points} pts
+                            </span>
+                            <span className="font-bold text-sm text-white truncate">
+                              {card.title}
+                            </span>
+                            {card.status !== 'hidden' && (
+                              <span className="rounded-full bg-slate-800 px-2 py-0.5 text-[10px] font-bold uppercase text-slate-400">
+                                {card.status}
+                              </span>
+                            )}
+                          </div>
+                          <p className="mt-1 text-xs text-slate-400 line-clamp-2">{card.prompt}</p>
+                        </div>
+
+                        <div className="flex items-center gap-1.5">
+                          {card.status !== 'hidden' && (
+                            <button
+                              type="button"
+                              onClick={() => onResetCard(cat.id, card.id)}
+                              className="rounded-lg bg-slate-800 hover:bg-slate-700 p-2 text-amber-300 cursor-pointer"
+                              title="Volver a ocultar tarjeta"
+                            >
+                              <RotateCcw className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => setEditingCard({ categoryId: cat.id, card: { ...card } })}
+                            className="inline-flex items-center gap-1 rounded-lg bg-slate-800 hover:bg-indigo-600 px-2.5 py-1.5 text-xs font-bold text-white transition cursor-pointer"
+                          >
+                            <Edit3 className="h-3.5 w-3.5" />
+                            Editar
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onDeleteCard(cat.id, card.id)}
+                            className="rounded-lg bg-slate-800 hover:bg-rose-600 p-2 text-slate-400 hover:text-white transition cursor-pointer"
+                            title="Eliminar tarjeta"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+
+      {/* Card Edit Modal */}
+      {editingCard && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/85 backdrop-blur-sm p-4 overflow-y-auto">
+          <form
+            onSubmit={handleSaveCardEdit}
+            className="animate-pop-in w-full max-w-lg rounded-3xl border border-slate-700 bg-slate-900 p-5 shadow-2xl space-y-3.5 my-auto"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-lg font-black text-white">Editar Tarjeta</h3>
+              <button
+                type="button"
+                onClick={() => setEditingCard(null)}
+                className="rounded-lg bg-slate-800 p-1.5 text-slate-300 hover:text-white cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-3 gap-2.5">
+              <div>
+                <label className="block text-[11px] font-bold uppercase text-slate-400 mb-1">
+                  Puntos
+                </label>
+                <input
+                  type="number"
+                  min={10}
+                  step={10}
+                  value={editingCard.card.points}
+                  onChange={(e) =>
+                    setEditingCard({
+                      ...editingCard,
+                      card: { ...editingCard.card, points: Number(e.target.value) },
+                    })
+                  }
+                  className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm font-mono font-bold text-amber-300"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold uppercase text-slate-400 mb-1">
+                  Tipo
+                </label>
+                <select
+                  value={editingCard.card.type}
+                  onChange={(e) =>
+                    setEditingCard({
+                      ...editingCard,
+                      card: { ...editingCard.card, type: e.target.value as CardType },
+                    })
+                  }
+                  className="w-full rounded-xl border border-slate-700 bg-slate-950 px-2.5 py-2 text-sm text-white"
+                >
+                  {CARD_TYPES.map((t) => (
+                    <option key={t.value} value={t.value}>
+                      {t.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold uppercase text-slate-400 mb-1">
+                  Tiempo (seg)
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  max={600}
+                  value={editingCard.card.timeLimitSeconds ?? 45}
+                  onChange={(e) =>
+                    setEditingCard({
+                      ...editingCard,
+                      card: { ...editingCard.card, timeLimitSeconds: Number(e.target.value) },
+                    })
+                  }
+                  className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm font-mono text-white"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-bold uppercase text-slate-400 mb-1">
+                Título corto
+              </label>
+              <input
+                type="text"
+                value={editingCard.card.title}
+                onChange={(e) =>
+                  setEditingCard({
+                    ...editingCard,
+                    card: { ...editingCard.card, title: e.target.value },
+                  })
+                }
+                className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm font-bold text-white"
+              />
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-bold uppercase text-slate-400 mb-1">
+                Enunciado / Miniprueba / Acertijo (Visible al abrir)
+              </label>
+              <textarea
+                rows={3}
+                value={editingCard.card.prompt}
+                onChange={(e) =>
+                  setEditingCard({
+                    ...editingCard,
+                    card: { ...editingCard.card, prompt: e.target.value },
+                  })
+                }
+                className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
+              />
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-bold uppercase text-emerald-300 mb-1">
+                Respuesta / Notas del Admin (Secreta hasta revelarla)
+              </label>
+              <textarea
+                rows={2}
+                value={editingCard.card.answer}
+                onChange={(e) =>
+                  setEditingCard({
+                    ...editingCard,
+                    card: { ...editingCard.card, answer: e.target.value },
+                  })
+                }
+                className="w-full rounded-xl border border-emerald-500/40 bg-slate-950 px-3 py-2 text-sm text-emerald-100"
+              />
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div>
+                <label className="block text-[11px] font-bold uppercase text-slate-400 mb-1">
+                  Pista (Opcional)
+                </label>
+                <input
+                  type="text"
+                  value={editingCard.card.hint || ''}
+                  onChange={(e) =>
+                    setEditingCard({
+                      ...editingCard,
+                      card: { ...editingCard.card, hint: e.target.value },
+                    })
+                  }
+                  className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold uppercase text-slate-400 mb-1">
+                  URL de Imagen (Opcional)
+                </label>
+                <input
+                  type="url"
+                  placeholder="https://..."
+                  value={editingCard.card.imageUrl || ''}
+                  onChange={(e) =>
+                    setEditingCard({
+                      ...editingCard,
+                      card: { ...editingCard.card, imageUrl: e.target.value },
+                    })
+                  }
+                  className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
+                />
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setEditingCard(null)}
+                className="rounded-xl border border-slate-700 px-4 py-2 text-xs font-bold text-slate-300 hover:bg-slate-800 cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 px-5 py-2 text-xs font-black text-white cursor-pointer"
+              >
+                <Check className="h-4 w-4" />
+                Guardar Cambios
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+    </div>
+  );
+};
