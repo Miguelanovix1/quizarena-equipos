@@ -46,17 +46,18 @@ Al arrancar, la consola mostrará dos direcciones, por ejemplo:
 
 ## 📱 Cómo Conectar los Móviles (Restaurante / 4G / 5G / iOS y Android)
 
-### Opción 1 (RECOMENDADA PARA RESTAURANTES — Sin llevar PC): Subir gratis a Render.com
-Si vais a jugar en un restaurante con **datos móviles (4G/5G)** y móviles **iPhone (iOS) y Android** sin depender de ningún ordenador encendido ni Wi-Fi:
-1. Sube esta carpeta a un repositorio gratuito de **GitHub**.
-2. Entra en [render.com](https://render.com) (plan gratuito) → **New + → Blueprint** (o **Web Service**) y conecta tu repositorio. El proyecto ya incluye `render.yaml` configurado.
-3. En ~2 minutos tendrás una URL permanente con **HTTPS real** (ej. `https://quizarena-equipos.onrender.com`).
-4. En el restaurante: tú abres esa web desde tu móvil/tablet, creas la partida y enseñas el QR. Todos entran con su 4G/5G (tanto iOS como Android) al instante.
+### Opción 1 (RECOMENDADA PARA RESTAURANTES — 24/7 sin PC): Render.com + Neon PostgreSQL (100% gratis)
+Para tener una URL pública permanente (`https://tu-app.onrender.com`) que funcione con **datos móviles (4G/5G)**, **iPhone (iOS) y Android**, y donde **nunca se borren tus partidas, preguntas ni imágenes**:
+1. Sube este proyecto a un repositorio de **GitHub**.
+2. Crea una base de datos PostgreSQL gratuita en **[neon.tech](https://neon.tech)** (inicias sesión con GitHub, sin tarjeta, nunca caduca) y copia su **Connection String** (`postgresql://...`).
+3. Entra en **[render.com](https://render.com)** (inicias sesión con GitHub, plan Free) → **New + → Blueprint** (o **Web Service**) y selecciona tu repositorio.
+4. Pega la Connection String de Neon en la variable de entorno **`DATABASE_URL`** y pulsa **Deploy**.
+5. En ~2 minutos tendrás tu URL permanente **`https://quizarena-equipos.onrender.com`** con el aviso **`☁️ Base de datos en la nube (guardado permanente)`** dentro de tu panel de administrador.
 
-### Opción 2 (1 Clic desde tu PC — Modo Online HTTPS con Túnel):
+### Opción 2 (1 Clic desde tu PC — Modo Online HTTPS con Túnel Cloudflare):
 Si dejas el PC encendido en casa (o llevas un portátil conectado al punto de acceso de tu móvil):
 1. Haz doble clic en **`iniciar-online.bat`** (o ejecuta `npm run start:online`).
-2. En 3 segundos aparecerá una dirección pública **`https://xxxx.lhr.life`**.
+2. En 4 segundos aparecerá una dirección pública **`https://xxxx.trycloudflare.com`**.
 3. **Automáticamente**, todos los códigos QR dentro de la app apuntarán a esa URL HTTPS pública. Funciona con **4G/5G**, **iPhone (iOS)** y **Android** sin estar en el mismo Wi-Fi.
 
 ### Opción 3 (Solo mismo Wi-Fi en casa):

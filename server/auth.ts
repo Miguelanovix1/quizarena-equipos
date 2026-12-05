@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { ensureDataDir } from './storage.js';
+import { cloudGetJson, cloudSetJson, isCloudDbEnabled } from './db.js';
 
 const DATA_DIR = path.resolve(process.cwd(), 'data');
 const ADMIN_FILE = path.join(DATA_DIR, 'admin.json');
@@ -13,11 +14,14 @@ interface AdminStore {
   sessions: Array<{ token: string; createdAt: number }>;
 }
 
+let cachedStore: AdminStore | null = null;
+let initialized = false;
+
 function hashPassword(password: string, salt: string): string {
   return crypto.scryptSync(password, salt, 64).toString('hex');
 }
 
-function loadStore(): AdminStore | null {
+function loadStoreFromDisk(): AdminStore | null {
   try {
     ensureDataDir();
     if (!fs.existsSync(ADMIN_FILE)) return null;
@@ -32,14 +36,37 @@ function loadStore(): AdminStore | null {
 }
 
 function saveStore(store: AdminStore): void {
-  ensureDataDir();
-  fs.writeFileSync(ADMIN_FILE, JSON.stringify(store, null, 2), 'utf-8');
+  cachedStore = store;
+  try {
+    ensureDataDir();
+    fs.writeFileSync(ADMIN_FILE, JSON.stringify(store, null, 2), 'utf-8');
+  } catch (err) {
+    console.error('[auth] Failed to write admin.json:', err);
+  }
+  if (isCloudDbEnabled()) {
+    cloudSetJson('admin', store).catch((err) => {
+      console.error('[auth] Failed to sync admin to cloud DB:', err);
+    });
+  }
 }
 
-// Optional env bootstrap for cloud hosting (e.g., Render ADMIN_USERNAME + ADMIN_PASSWORD)
-function ensureEnvAdminIfConfigured(): AdminStore | null {
-  const existing = loadStore();
-  if (existing) return existing;
+export async function initAuthStore(): Promise<void> {
+  if (isCloudDbEnabled()) {
+    const cloudAdmin = await cloudGetJson<AdminStore>('admin');
+    if (cloudAdmin?.username && cloudAdmin?.passwordHash && cloudAdmin?.salt) {
+      cloudAdmin.sessions = Array.isArray(cloudAdmin.sessions) ? cloudAdmin.sessions : [];
+      cachedStore = cloudAdmin;
+      initialized = true;
+      return;
+    }
+  }
+
+  const diskAdmin = loadStoreFromDisk();
+  if (diskAdmin) {
+    cachedStore = diskAdmin;
+    initialized = true;
+    return;
+  }
 
   const envPass = process.env.ADMIN_PASSWORD?.trim();
   if (envPass) {
@@ -52,13 +79,20 @@ function ensureEnvAdminIfConfigured(): AdminStore | null {
       sessions: [],
     };
     saveStore(store);
-    return store;
   }
-  return null;
+  initialized = true;
+}
+
+function getStore(): AdminStore | null {
+  if (!initialized) {
+    cachedStore = loadStoreFromDisk();
+    initialized = true;
+  }
+  return cachedStore;
 }
 
 export function isAdminConfigured(): boolean {
-  return ensureEnvAdminIfConfigured() !== null;
+  return getStore() !== null;
 }
 
 export function setupAdminAccount(
@@ -92,7 +126,7 @@ export function loginAdminAccount(
   username: string,
   password: string
 ): { token?: string; username?: string; error?: string } {
-  const store = ensureEnvAdminIfConfigured();
+  const store = getStore();
   if (!store) {
     return { error: 'Aún no se ha creado la cuenta de administrador.' };
   }
@@ -109,7 +143,6 @@ export function loginAdminAccount(
 
   const token = crypto.randomBytes(32).toString('hex');
   store.sessions.unshift({ token, createdAt: Date.now() });
-  // Keep latest 15 active sessions
   store.sessions = store.sessions.slice(0, 15);
   saveStore(store);
   return { token, username: store.username };
@@ -117,7 +150,7 @@ export function loginAdminAccount(
 
 export function verifyAdminToken(token: string | undefined | null): { username: string } | null {
   if (!token) return null;
-  const store = ensureEnvAdminIfConfigured();
+  const store = getStore();
   if (!store) return null;
   const found = store.sessions.some((s) => s.token === token);
   if (!found) return null;
@@ -126,7 +159,7 @@ export function verifyAdminToken(token: string | undefined | null): { username: 
 
 export function logoutAdminToken(token: string | undefined | null): void {
   if (!token) return;
-  const store = loadStore();
+  const store = getStore();
   if (!store) return;
   store.sessions = store.sessions.filter((s) => s.token !== token);
   saveStore(store);

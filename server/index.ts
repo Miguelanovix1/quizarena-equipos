@@ -7,9 +7,11 @@ import cors from 'cors';
 import QRCode from 'qrcode';
 import { Server, Socket } from 'socket.io';
 import { GameManager } from './gameEngine.js';
-import { loadRoomsFromDisk, scheduleSaveRooms } from './storage.js';
+import { loadInitialRooms, scheduleSaveRooms } from './storage.js';
 import { RoomState } from './types.js';
+import { initCloudDb, isCloudDbEnabled } from './db.js';
 import {
+  initAuthStore,
   isAdminConfigured,
   loginAdminAccount,
   logoutAdminToken,
@@ -17,10 +19,10 @@ import {
   verifyAdminToken,
 } from './auth.js';
 import {
-  UPLOADS_DIR,
-  embedLocalImagesInCategories,
+  embedLocalImagesInCategoriesAsync,
   ensureUploadsDir,
-  saveBase64Image,
+  getUploadFile,
+  saveBase64ImageAsync,
 } from './uploads.js';
 
 const PORT = Number(process.env.PORT || 3000);
@@ -29,14 +31,22 @@ app.set('trust proxy', 1);
 app.use(cors());
 app.use(express.json({ limit: '15mb' }));
 
-// Serve uploaded local card images cleanly with long cache
+// Serve uploaded local card images (disk cache + automatic cloud PostgreSQL fallback!)
 ensureUploadsDir();
-app.use(
-  '/uploads',
-  express.static(UPLOADS_DIR, {
-    maxAge: '30d',
-  })
-);
+app.get('/uploads/:filename', async (req, res) => {
+  try {
+    const file = await getUploadFile(String(req.params.filename || ''));
+    if (!file) {
+      res.status(404).end();
+      return;
+    }
+    res.setHeader('Content-Type', file.mime);
+    res.setHeader('Cache-Control', 'public, max-age=2592000');
+    res.send(file.data);
+  } catch {
+    res.status(500).end();
+  }
+});
 
 const server = http.createServer(app);
 const io = new Server(server, {
@@ -67,8 +77,7 @@ function broadcastRoomState(room: RoomState): void {
   scheduleSaveRooms(() => manager.getAllRooms());
 }
 
-const initialRooms = loadRoomsFromDisk();
-const manager = new GameManager(initialRooms, broadcastRoomState);
+let manager = new GameManager([], broadcastRoomState);
 
 function getLanAddresses(): string[] {
   const nets = os.networkInterfaces();
@@ -93,7 +102,12 @@ function updateAdminCountForRoom(roomId: string): void {
 let runtimePublicUrl: string | null = process.env.PUBLIC_URL?.trim().replace(/\/+$/, '') || null;
 
 app.get('/api/health', (_req, res) => {
-  res.json({ ok: true, rooms: manager.getAllRooms().length, uptime: process.uptime() });
+  res.json({
+    ok: true,
+    rooms: manager.getAllRooms().length,
+    cloudDb: isCloudDbEnabled(),
+    uptime: process.uptime(),
+  });
 });
 
 app.post('/api/internal/public-url', (req, res) => {
@@ -229,6 +243,7 @@ app.get('/api/admin/auth/status', (req, res) => {
     configured,
     authenticated: Boolean(user),
     username: user?.username ?? null,
+    cloudDb: isCloudDbEnabled(),
   });
 });
 
@@ -309,7 +324,7 @@ app.delete('/api/admin/rooms/:id', (req, res) => {
   res.json({ ok: true });
 });
 
-app.get('/api/admin/rooms/:id/export', (req, res) => {
+app.get('/api/admin/rooms/:id/export', async (req, res) => {
   const tokenUser = verifyAdminToken(extractBearerToken(req));
   const adminCodeHeader = String(req.headers['x-admin-code'] || '');
   const room = manager.getRoomById(String(req.params.id));
@@ -321,6 +336,7 @@ app.get('/api/admin/rooms/:id/export', (req, res) => {
     res.status(401).json({ error: 'No autorizado.' });
     return;
   }
+  const embeddedCategories = await embedLocalImagesInCategoriesAsync(room.categories);
   res.json({
     format: 'quizarena-full-room-v1',
     exportedAt: Date.now(),
@@ -331,7 +347,7 @@ app.get('/api/admin/rooms/:id/export', (req, res) => {
       color: t.color,
       emoji: t.emoji,
     })),
-    categories: embedLocalImagesInCategories(room.categories),
+    categories: embeddedCategories,
   });
 });
 
@@ -355,7 +371,7 @@ app.post('/api/admin/rooms/import', (req, res) => {
 
 // ===================== LOCAL IMAGE UPLOAD =====================
 
-app.post('/api/uploads', (req, res) => {
+app.post('/api/uploads', async (req, res) => {
   const tokenUser = verifyAdminToken(extractBearerToken(req));
   const adminCodeHeader = String(req.headers['x-admin-code'] || '').trim();
   const validRoomAdmin = adminCodeHeader ? Boolean(manager.findRoomByAdminCode(adminCodeHeader)) : false;
@@ -366,7 +382,7 @@ app.post('/api/uploads', (req, res) => {
   }
 
   const dataUrl = String(req.body?.dataUrl || '');
-  const saved = saveBase64Image(dataUrl);
+  const saved = await saveBase64ImageAsync(dataUrl);
   if (saved.error || !saved.url) {
     res.status(400).json({ error: saved.error || 'Error al guardar la imagen.' });
     return;
@@ -748,12 +764,29 @@ if (fs.existsSync(distPath)) {
   });
 }
 
-server.listen(PORT, '0.0.0.0', () => {
-  const lans = getLanAddresses();
-  console.log(`\n🎮 QuizArena Server escuchando en:`);
-  console.log(`   Local:   http://localhost:${PORT}`);
-  for (const ip of lans) {
-    console.log(`   Red WiFi: http://${ip}:${PORT}  <-- Abre esto en los móviles`);
-  }
-  console.log('');
+async function bootstrap() {
+  await initCloudDb();
+  await initAuthStore();
+  const initialRooms = await loadInitialRooms();
+  manager = new GameManager(initialRooms, broadcastRoomState);
+
+  server.listen(PORT, '0.0.0.0', () => {
+    const lans = getLanAddresses();
+    console.log(`\n🎮 QuizArena Server escuchando en:`);
+    console.log(`   Local:   http://localhost:${PORT}`);
+    for (const ip of lans) {
+      console.log(`   Red WiFi: http://${ip}:${PORT}  <-- Abre esto en los móviles`);
+    }
+    console.log(
+      isCloudDbEnabled()
+        ? `   Almacenamiento: ☁️  PostgreSQL en la nube (permanente)`
+        : `   Almacenamiento: 💾 Disco local (data/)`
+    );
+    console.log('');
+  });
+}
+
+bootstrap().catch((err) => {
+  console.error('Fatal startup error:', err);
+  process.exit(1);
 });

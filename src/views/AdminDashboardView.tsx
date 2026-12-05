@@ -56,6 +56,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
 }) => {
   const [checking, setChecking] = React.useState(true);
   const [configured, setConfigured] = React.useState(true);
+  const [cloudDb, setCloudDb] = React.useState(false);
   const [username, setUsername] = React.useState('');
   const [loggedUser, setLoggedUser] = React.useState<string | null>(null);
   const [password, setPassword] = React.useState('');
@@ -99,6 +100,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
       .then(async (data) => {
         if (!active) return;
         setConfigured(Boolean(data.configured));
+        setCloudDb(Boolean(data.cloudDb));
         if (data.authenticated && adminToken) {
           setLoggedUser(data.username || 'Admin');
           await loadRooms(adminToken);
@@ -416,9 +418,23 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
             </div>
             <div>
               <h1 className="text-lg font-black text-white">Mis Partidas Guardadas</h1>
-              <p className="text-xs text-slate-400">
-                Sesión iniciada como <span className="font-bold text-amber-300">{loggedUser}</span>
-              </p>
+              <div className="flex flex-wrap items-center gap-2 text-xs text-slate-400">
+                <span>
+                  Sesión: <span className="font-bold text-amber-300">{loggedUser}</span>
+                </span>
+                <span>•</span>
+                <span
+                  className={
+                    cloudDb
+                      ? 'font-bold text-emerald-300'
+                      : 'text-slate-400'
+                  }
+                >
+                  {cloudDb
+                    ? '☁️ Base de datos en la nube (guardado permanente)'
+                    : '💾 Almacenamiento local'}
+                </span>
+              </div>
             </div>
           </div>
 
