@@ -13,9 +13,32 @@ import {
   Image as ImageIcon,
   Loader2,
   Save,
+  TrendingUp,
 } from 'lucide-react';
-import { Card, CardType, Category, RoomState } from '../types';
+import { Card, CardType, Category, MetricConfig, RoomState } from '../types';
 import { normalizeExternalImageUrl, uploadLocalCardImage } from '../utils/imageUpload';
+import { MetricChart } from './MetricChart';
+
+function createDefaultMetricConfig(): MetricConfig {
+  return {
+    unit: '$',
+    passThreshold: 70,
+    revealCount: 5,
+    yMin: 0,
+    yMax: 110000,
+    points: [
+      { label: '2017', value: 14000 },
+      { label: '2018', value: 3800 },
+      { label: '2019', value: 7200 },
+      { label: '2020', value: 29000 },
+      { label: '2021', value: 47000 },
+      { label: '2022', value: 16500 },
+      { label: '2023', value: 42000 },
+      { label: '2024', value: 94000 },
+      { label: '2025', value: 88000 },
+    ],
+  };
+}
 
 interface BoardEditorPanelProps {
   room: RoomState;
@@ -39,6 +62,7 @@ const CARD_TYPES: { value: CardType; label: string }[] = [
   { value: 'challenge', label: '🎯 Miniprueba' },
   { value: 'speed', label: '⚡ Rapidez' },
   { value: 'creative', label: '🎭 Creatividad' },
+  { value: 'metric', label: '📈 Métrica' },
 ];
 
 export const BoardEditorPanel: React.FC<BoardEditorPanelProps> = ({
@@ -180,6 +204,10 @@ export const BoardEditorPanel: React.FC<BoardEditorPanelProps> = ({
       type: editingCard.card.type,
       timeLimitSeconds: Number(editingCard.card.timeLimitSeconds) || 0,
       imageUrl: finalUrl || '',
+      metricConfig:
+        editingCard.card.type === 'metric'
+          ? editingCard.card.metricConfig || createDefaultMetricConfig()
+          : undefined,
     });
     setUploadError(null);
     setEditingCard(null);
@@ -398,6 +426,15 @@ export const BoardEditorPanel: React.FC<BoardEditorPanelProps> = ({
                             <span className="font-bold text-sm text-white truncate">
                               {card.title}
                             </span>
+                            {card.type === 'metric' && (
+                              <span
+                                title="Tarjeta de gráfica interactiva"
+                                className="inline-flex items-center gap-0.5 rounded bg-cyan-500/20 border border-cyan-400/40 px-1.5 py-0.5 text-[10px] font-bold text-cyan-300"
+                              >
+                                <TrendingUp className="h-3 w-3" />
+                                Métrica
+                              </span>
+                            )}
                             {card.imageUrl && (
                               <span
                                 title="Esta tarjeta tiene imagen"
@@ -459,7 +496,7 @@ export const BoardEditorPanel: React.FC<BoardEditorPanelProps> = ({
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/85 backdrop-blur-sm p-4 overflow-y-auto">
           <form
             onSubmit={handleSaveCardEdit}
-            className="animate-pop-in w-full max-w-lg rounded-3xl border border-slate-700 bg-slate-900 p-5 shadow-2xl space-y-3.5 my-auto"
+            className="animate-pop-in w-full max-w-2xl rounded-3xl border border-slate-700 bg-slate-900 p-5 shadow-2xl space-y-3.5 my-auto"
           >
             <div className="flex items-center justify-between">
               <h3 className="text-lg font-black text-white">Editar Tarjeta</h3>
@@ -497,12 +534,20 @@ export const BoardEditorPanel: React.FC<BoardEditorPanelProps> = ({
                 </label>
                 <select
                   value={editingCard.card.type}
-                  onChange={(e) =>
+                  onChange={(e) => {
+                    const nextType = e.target.value as CardType;
                     setEditingCard({
                       ...editingCard,
-                      card: { ...editingCard.card, type: e.target.value as CardType },
-                    })
-                  }
+                      card: {
+                        ...editingCard.card,
+                        type: nextType,
+                        metricConfig:
+                          nextType === 'metric'
+                            ? editingCard.card.metricConfig || createDefaultMetricConfig()
+                            : editingCard.card.metricConfig,
+                      },
+                    });
+                  }}
                   className="w-full rounded-xl border border-slate-700 bg-slate-950 px-2.5 py-2 text-sm text-white"
                 >
                   {CARD_TYPES.map((t) => (
@@ -565,6 +610,221 @@ export const BoardEditorPanel: React.FC<BoardEditorPanelProps> = ({
                 className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
               />
             </div>
+
+            {/* METRIC GRAPH CONFIGURATOR (only shown when type === 'metric') */}
+            {editingCard.card.type === 'metric' && (() => {
+              const mc: MetricConfig = editingCard.card.metricConfig || createDefaultMetricConfig();
+              const updateMc = (patch: Partial<MetricConfig>) => {
+                setEditingCard((prev) =>
+                  prev
+                    ? {
+                        ...prev,
+                        card: {
+                          ...prev.card,
+                          metricConfig: { ...mc, ...patch },
+                        },
+                      }
+                    : null
+                );
+              };
+              const updatePoint = (idx: number, field: 'label' | 'value', raw: string) => {
+                const nextPts = mc.points.map((pt, i) =>
+                  i === idx
+                    ? {
+                        ...pt,
+                        [field]: field === 'label' ? raw : raw === '' ? 0 : Number(raw),
+                      }
+                    : pt
+                );
+                updateMc({ points: nextPts });
+              };
+              const addPoint = () => {
+                const last = mc.points[mc.points.length - 1];
+                const lastNum = Number(last?.label);
+                const nextLabel = Number.isFinite(lastNum) && last?.label.trim() !== ''
+                  ? String(lastNum + 1)
+                  : `P${mc.points.length + 1}`;
+                updateMc({
+                  points: [...mc.points, { label: nextLabel, value: Number(last?.value ?? 50) }],
+                });
+              };
+              const removePoint = (idx: number) => {
+                if (mc.points.length <= 3) return;
+                const nextPts = mc.points.filter((_, i) => i !== idx);
+                const nextReveal = Math.min(mc.revealCount, nextPts.length - 1);
+                updateMc({ points: nextPts, revealCount: Math.max(1, nextReveal) });
+              };
+
+              return (
+                <div className="rounded-2xl border border-cyan-500/40 bg-cyan-950/20 p-3.5 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="text-xs font-black uppercase tracking-wider text-cyan-300 flex items-center gap-1.5">
+                      <TrendingUp className="h-4 w-4" />
+                      Configuración de Gráfica (Métrica)
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => updateMc(createDefaultMetricConfig())}
+                      className="rounded-lg border border-cyan-500/40 bg-cyan-950/70 hover:bg-cyan-900/70 px-2.5 py-1 text-[11px] font-bold text-cyan-200 cursor-pointer"
+                    >
+                      Cargar ejemplo Bitcoin
+                    </button>
+                  </div>
+
+                  {/* Settings row: Unit, Threshold %, YMin, YMax */}
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                    <div>
+                      <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">
+                        Unidad (ej. $, %, M)
+                      </label>
+                      <input
+                        type="text"
+                        value={mc.unit || ''}
+                        onChange={(e) => updateMc({ unit: e.target.value })}
+                        placeholder="$"
+                        className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs font-bold text-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">
+                        Exactitud mín. (%)
+                      </label>
+                      <input
+                        type="number"
+                        min={10}
+                        max={100}
+                        value={mc.passThreshold ?? 70}
+                        onChange={(e) => updateMc({ passThreshold: Number(e.target.value) || 70 })}
+                        className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs font-mono font-bold text-emerald-300"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">
+                        Eje Y Mín (opc.)
+                      </label>
+                      <input
+                        type="number"
+                        placeholder="Auto"
+                        value={mc.yMin ?? ''}
+                        onChange={(e) =>
+                          updateMc({ yMin: e.target.value === '' ? null : Number(e.target.value) })
+                        }
+                        className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs font-mono text-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">
+                        Eje Y Máx (opc.)
+                      </label>
+                      <input
+                        type="number"
+                        placeholder="Auto"
+                        value={mc.yMax ?? ''}
+                        onChange={(e) =>
+                          updateMc({ yMax: e.target.value === '' ? null : Number(e.target.value) })
+                        }
+                        className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs font-mono text-white"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Reveal split slider */}
+                  <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-2.5">
+                    <div className="flex items-center justify-between text-xs mb-1">
+                      <span className="font-bold text-slate-300">
+                        Visible para el jugador hasta:{' '}
+                        <strong className="text-amber-300">
+                          {mc.points[mc.revealCount - 1]?.label ?? ''}
+                        </strong>{' '}
+                        ({mc.revealCount} visibles / {mc.points.length - mc.revealCount} a dibujar)
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={1}
+                      max={Math.max(1, mc.points.length - 1)}
+                      value={mc.revealCount}
+                      onChange={(e) => updateMc({ revealCount: Number(e.target.value) })}
+                      className="w-full accent-amber-400 cursor-pointer"
+                    />
+                  </div>
+
+                  {/* Data points table */}
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] font-bold uppercase text-slate-400">
+                        Valores reales por periodo (Eje X → Valor Y)
+                      </span>
+                      <button
+                        type="button"
+                        onClick={addPoint}
+                        className="inline-flex items-center gap-1 rounded-lg bg-cyan-600 hover:bg-cyan-500 px-2.5 py-1 text-[11px] font-extrabold text-white cursor-pointer"
+                      >
+                        <Plus className="h-3 w-3" />
+                        Añadir año/punto
+                      </button>
+                    </div>
+
+                    <div className="max-h-44 overflow-y-auto space-y-1.5 pr-1">
+                      {mc.points.map((pt, idx) => {
+                        const isVisible = idx < mc.revealCount;
+                        return (
+                          <div
+                            key={idx}
+                            className={`flex items-center gap-2 rounded-lg border px-2 py-1 ${
+                              isVisible
+                                ? 'border-cyan-500/30 bg-cyan-950/30'
+                                : 'border-amber-500/30 bg-amber-950/20'
+                            }`}
+                          >
+                            <span
+                              className={`w-16 shrink-0 text-[10px] font-extrabold uppercase ${
+                                isVisible ? 'text-cyan-300' : 'text-amber-300'
+                              }`}
+                            >
+                              {isVisible ? 'Visible' : 'A dibujar'}
+                            </span>
+                            <input
+                              type="text"
+                              value={pt.label}
+                              onChange={(e) => updatePoint(idx, 'label', e.target.value)}
+                              placeholder="Año"
+                              className="w-24 rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-xs font-bold text-white"
+                            />
+                            <input
+                              type="number"
+                              step="any"
+                              value={pt.value ?? 0}
+                              onChange={(e) => updatePoint(idx, 'value', e.target.value)}
+                              placeholder="Valor real"
+                              className="flex-1 min-w-0 rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-xs font-mono font-bold text-emerald-300"
+                            />
+                            {mc.points.length > 3 && (
+                              <button
+                                type="button"
+                                onClick={() => removePoint(idx)}
+                                className="rounded p-1 text-slate-400 hover:text-rose-300 cursor-pointer"
+                                title="Eliminar punto"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Live Preview Chart */}
+                  <div>
+                    <div className="text-[10px] font-bold uppercase text-slate-400 mb-1">
+                      Vista previa (Azul = visible · Verde punteado = real que deberán adivinar)
+                    </div>
+                    <MetricChart config={mc} previewOnly={true} />
+                  </div>
+                </div>
+              );
+            })()}
 
             <div>
               <label className="block text-[11px] font-bold uppercase text-emerald-300 mb-1">

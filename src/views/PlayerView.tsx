@@ -31,6 +31,7 @@ interface PlayerViewProps {
   onBuzz: () => void;
   onSetBattleMode: (armed: boolean, targetTeamId: string | null) => void;
   onSelectCard: (categoryId: string, cardId: string) => void;
+  onSubmitMetric: (values: number[]) => void;
   onLeave: () => void;
 }
 
@@ -52,6 +53,7 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
   onBuzz,
   onSetBattleMode,
   onSelectCard,
+  onSubmitMetric,
   onLeave,
 }) => {
   const [tab, setTab] = React.useState<'game' | 'team' | 'ranking'>('game');
@@ -279,7 +281,13 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
 
             {/* ACTIVE CARD VIEW */}
             {room.phase === 'card_active' && room.activeCard && (
-              <CardModal room={room} serverOffsetMs={serverOffsetMs} role="player" />
+              <CardModal
+                room={room}
+                serverOffsetMs={serverOffsetMs}
+                role="player"
+                myTeamId={myTeam?.id}
+                onSubmitMetric={onSubmitMetric}
+              />
             )}
 
             {/* BATTLE MODE SELECTOR PANEL (only when it's my turn to pick!) */}

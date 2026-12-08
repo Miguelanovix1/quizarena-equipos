@@ -17,6 +17,7 @@ const CARD_TYPE_LABELS: Record<Card['type'], string> = {
   challenge: 'Miniprueba',
   speed: 'Rapidez',
   creative: 'Creativo',
+  metric: 'Métrica',
 };
 
 export const GameBoard: React.FC<GameBoardProps> = ({

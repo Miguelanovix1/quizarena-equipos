@@ -1,6 +1,30 @@
-export type CardType = 'question' | 'riddle' | 'challenge' | 'speed' | 'creative';
+export type CardType = 'question' | 'riddle' | 'challenge' | 'speed' | 'creative' | 'metric';
 
 export type CardStatus = 'hidden' | 'active' | 'completed' | 'failed';
+
+export interface MetricPoint {
+  label: string;
+  value: number | null;
+}
+
+export interface MetricConfig {
+  points: MetricPoint[];
+  revealCount: number; // Number of initial points shown to players (e.g., 5 out of 10)
+  unit?: string;
+  yMin?: number | null;
+  yMax?: number | null;
+  passThreshold?: number; // Default 70 (%)
+}
+
+export interface MetricSubmission {
+  teamId: string;
+  playerId: string;
+  playerName: string;
+  submittedAt: number;
+  values: number[]; // Values for indices revealCount .. points.length - 1
+  accuracy?: number; // Hidden from players until answerRevealed
+  passed?: boolean;
+}
 
 export interface Card {
   id: string;
@@ -13,6 +37,7 @@ export interface Card {
   type: CardType;
   timeLimitSeconds?: number;
   imageUrl?: string;
+  metricConfig?: MetricConfig;
   status: CardStatus;
   wonByTeamId?: string | null;
   wasBattle?: boolean;
@@ -119,6 +144,7 @@ export interface ActiveCardState {
   timerDuration: number | null;
   timerPausedRemaining: number | null;
   battle: BattleInfo | null;
+  metricSubmissions?: Record<string, MetricSubmission>;
 }
 
 export interface SelectorState {

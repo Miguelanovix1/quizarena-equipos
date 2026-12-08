@@ -519,7 +519,20 @@ io.on('connection', (socket) => {
         payload.categoryId,
         payload.cardId
       );
-      cb?.(res);
+      if (typeof cb === 'function') cb(res);
+    }
+  );
+
+  socket.on(
+    'player:submitMetric',
+    (payload: { values: number[] }, cb?: (res: unknown) => void) => {
+      const meta = socketMeta.get(socket.id);
+      if (!meta?.roomId || meta.role !== 'player' || !meta.playerId) {
+        if (typeof cb === 'function') cb({ error: 'No estás conectado como jugador.' });
+        return;
+      }
+      const res = manager.submitMetricDrawing(meta.roomId, meta.playerId, payload?.values);
+      if (typeof cb === 'function') cb(res);
     }
   );
 
@@ -611,6 +624,11 @@ io.on('connection', (socket) => {
   socket.on('admin:toggleAnswer', () => {
     const ctx = requireAdmin(socket);
     if (ctx) manager.toggleCardAnswer(ctx.roomId);
+  });
+
+  socket.on('admin:clearMetricSubmission', (payload: { teamId: string }) => {
+    const ctx = requireAdmin(socket);
+    if (ctx && payload?.teamId) manager.clearMetricSubmission(ctx.roomId, payload.teamId);
   });
 
   socket.on('admin:timer', (payload: { action: 'start' | 'pause' | 'reset'; seconds?: number }) => {

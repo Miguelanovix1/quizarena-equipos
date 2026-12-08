@@ -18,11 +18,13 @@ import {
   Lock,
 } from 'lucide-react';
 import { Card, Category, RoomState, Team } from '../types';
+import { MetricChart } from './MetricChart';
 
 interface CardModalProps {
   room: RoomState;
   serverOffsetMs: number;
   role: 'admin' | 'player' | 'display';
+  myTeamId?: string;
   onStartBuzz?: (purpose: 'answer_card' | 'rebound' | 'battle') => void;
   onJudgeCorrect?: (teamId?: string) => void;
   onJudgeWrongRebound?: (autoLaunchCountdown: boolean) => void;
@@ -32,6 +34,8 @@ interface CardModalProps {
   onToggleHint?: () => void;
   onToggleAnswer?: () => void;
   onTimerControl?: (action: 'start' | 'pause' | 'reset', seconds?: number) => void;
+  onSubmitMetric?: (values: number[]) => void;
+  onClearMetricSubmission?: (teamId: string) => void;
 }
 
 const CARD_TYPE_META: Record<Card['type'], { label: string; badge: string }> = {
@@ -40,12 +44,14 @@ const CARD_TYPE_META: Record<Card['type'], { label: string; badge: string }> = {
   challenge: { label: '🎯 Miniprueba', badge: 'bg-pink-500/20 text-pink-300 border-pink-400/40' },
   speed: { label: '⚡ Rapidez', badge: 'bg-amber-500/20 text-amber-300 border-amber-400/40' },
   creative: { label: '🎭 Creatividad', badge: 'bg-emerald-500/20 text-emerald-300 border-emerald-400/40' },
+  metric: { label: '📈 Métrica', badge: 'bg-cyan-500/20 text-cyan-300 border-cyan-400/40' },
 };
 
 export const CardModal: React.FC<CardModalProps> = ({
   room,
   serverOffsetMs,
   role,
+  myTeamId,
   onStartBuzz,
   onJudgeCorrect,
   onJudgeWrongRebound,
@@ -55,6 +61,8 @@ export const CardModal: React.FC<CardModalProps> = ({
   onToggleHint,
   onToggleAnswer,
   onTimerControl,
+  onSubmitMetric,
+  onClearMetricSubmission,
 }) => {
   const ac = room.activeCard;
   const [timerLeft, setTimerLeft] = React.useState<number | null>(null);
@@ -206,6 +214,32 @@ export const CardModal: React.FC<CardModalProps> = ({
                 src={card.imageUrl}
                 alt={card.title}
                 className="max-h-72 object-contain"
+              />
+            </div>
+          )}
+
+          {/* Interactive Metric Chart (for 'metric' cards) */}
+          {card.type === 'metric' && card.metricConfig && (
+            <div className="mt-4">
+              <MetricChart
+                config={card.metricConfig}
+                teams={room.teams}
+                submissions={ac.metricSubmissions || {}}
+                myTeamId={myTeamId}
+                isAdmin={role === 'admin'}
+                showSolution={role === 'admin' || ac.answerRevealed}
+                canDraw={
+                  role === 'player' &&
+                  Boolean(myTeamId) &&
+                  !ac.answerRevealed &&
+                  (battle
+                    ? myTeamId === battle.challengerTeamId || myTeamId === battle.defenderTeamId
+                    : ac.answeringTeamId
+                      ? myTeamId === ac.answeringTeamId
+                      : !ac.lockedOutTeamIds.includes(myTeamId!))
+                }
+                onSubmit={onSubmitMetric}
+                onClearSubmission={onClearMetricSubmission}
               />
             </div>
           )}
@@ -501,18 +535,24 @@ export const CardModal: React.FC<CardModalProps> = ({
                     {ac.hintRevealed ? 'Ocultar Pista' : 'Mostrar Pista'}
                   </button>
                 )}
-                {card.answer && (
+                {(card.answer || card.type === 'metric') && (
                   <button
                     type="button"
                     onClick={onToggleAnswer}
                     className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold transition cursor-pointer ${
                       ac.answerRevealed
                         ? 'border-emerald-400/60 bg-emerald-500/20 text-emerald-200'
-                        : 'border-slate-700 bg-slate-800 text-slate-300 hover:text-white'
+                        : 'border-cyan-400/50 bg-cyan-950/60 text-cyan-200 hover:bg-cyan-900/70'
                     }`}
                   >
                     {ac.answerRevealed ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
-                    {ac.answerRevealed ? 'Ocultar Respuesta' : 'Revelar Respuesta a Todos'}
+                    {ac.answerRevealed
+                      ? card.type === 'metric'
+                        ? 'Ocultar Comparativa'
+                        : 'Ocultar Respuesta'
+                      : card.type === 'metric'
+                        ? 'Revelar Gráfica Real y Comparativa'
+                        : 'Revelar Respuesta a Todos'}
                   </button>
                 )}
               </div>

@@ -326,6 +326,7 @@ export function App() {
       setAnsweringTeam: (teamId) => s.emit('admin:setAnsweringTeam', { teamId }),
       toggleHint: () => s.emit('admin:toggleHint'),
       toggleAnswer: () => s.emit('admin:toggleAnswer'),
+      clearMetricSubmission: (teamId) => s.emit('admin:clearMetricSubmission', { teamId }),
       timerControl: (action, seconds) => s.emit('admin:timer', { action, seconds }),
       judgeCorrect: (teamId) =>
         s.emit('admin:judgeCorrect', { teamId }, (res: { error?: string }) => {
@@ -439,6 +440,14 @@ export function App() {
           }
           onSelectCard={(categoryId, cardId) =>
             getSocket().emit('player:selectCard', { categoryId, cardId }, (res: { error?: string }) => {
+              if (res?.error) {
+                setGlobalBanner(res.error);
+                setTimeout(() => setGlobalBanner(null), 3500);
+              }
+            })
+          }
+          onSubmitMetric={(values) =>
+            getSocket().emit('player:submitMetric', { values }, (res: { error?: string }) => {
               if (res?.error) {
                 setGlobalBanner(res.error);
                 setTimeout(() => setGlobalBanner(null), 3500);

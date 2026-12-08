@@ -43,6 +43,7 @@ export interface AdminActions {
   setAnsweringTeam: (teamId: string | null) => void;
   toggleHint: () => void;
   toggleAnswer: () => void;
+  clearMetricSubmission: (teamId: string) => void;
   timerControl: (action: 'start' | 'pause' | 'reset', seconds?: number) => void;
   judgeCorrect: (teamId?: string) => void;
   judgeWrongRebound: (autoLaunchCountdown: boolean) => void;
@@ -404,6 +405,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 onToggleHint={actions.toggleHint}
                 onToggleAnswer={actions.toggleAnswer}
                 onTimerControl={actions.timerControl}
+                onClearMetricSubmission={actions.clearMetricSubmission}
               />
             )}
 

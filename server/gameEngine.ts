@@ -18,6 +18,11 @@ import {
   createDefaultTeams,
 } from './defaultData.js';
 import { materializeDataImagesInCategories } from './uploads.js';
+import {
+  computeMetricAccuracy,
+  normalizeMetricConfig,
+  sanitizeMetricConfigForPlayer,
+} from './metricUtils.js';
 
 function uid(prefix = ''): string {
   return `${prefix}${crypto.randomBytes(4).toString('hex')}`;
@@ -116,9 +121,32 @@ export class GameManager {
     const hintRevealed = room.activeCard?.hintRevealed ?? false;
     const answerRevealed = room.activeCard?.answerRevealed ?? false;
 
+    const sanitizedActiveCard = room.activeCard
+      ? {
+          ...room.activeCard,
+          metricSubmissions: room.activeCard.metricSubmissions
+            ? Object.fromEntries(
+                Object.entries(room.activeCard.metricSubmissions).map(([tid, sub]) => [
+                  tid,
+                  answerRevealed
+                    ? sub
+                    : {
+                        teamId: sub.teamId,
+                        playerId: sub.playerId,
+                        playerName: sub.playerName,
+                        submittedAt: sub.submittedAt,
+                        values: sub.values,
+                      },
+                ])
+              )
+            : undefined,
+        }
+      : null;
+
     return {
       ...snapshot,
       adminCode: '',
+      activeCard: sanitizedActiveCard,
       categories: room.categories.map((cat) => ({
         ...cat,
         cards: cat.cards.map((card) => {
@@ -130,6 +158,7 @@ export class GameManager {
               hint: undefined,
               answer: '',
               imageUrl: undefined,
+              metricConfig: undefined,
             };
           }
           if (card.id === activeCardId) {
@@ -137,6 +166,7 @@ export class GameManager {
               ...card,
               hint: hintRevealed ? card.hint : undefined,
               answer: answerRevealed ? card.answer : '',
+              metricConfig: sanitizeMetricConfigForPlayer(card.metricConfig, answerRevealed),
             };
           }
           // Completed or failed cards keep title & prompt; answer stays hidden unless revealed or completed
@@ -144,6 +174,7 @@ export class GameManager {
             ...card,
             hint: undefined,
             answer: card.status === 'completed' ? card.answer : '',
+            metricConfig: card.status === 'completed' ? card.metricConfig : undefined,
           };
         }),
       })),
@@ -783,6 +814,7 @@ export class GameManager {
       timerDuration: duration > 0 ? duration : null,
       timerPausedRemaining: duration > 0 ? duration : null,
       battle,
+      metricSubmissions: {},
     };
     room.phase = 'card_active';
 
@@ -857,6 +889,92 @@ export class GameManager {
     const room = this.rooms.get(roomId);
     if (!room || !room.activeCard) return;
     room.activeCard.answerRevealed = !room.activeCard.answerRevealed;
+    this.emit(room);
+  }
+
+  public submitMetricDrawing(
+    roomId: string,
+    playerId: string,
+    values: number[]
+  ): { error?: string } {
+    const room = this.rooms.get(roomId);
+    if (!room || room.phase !== 'card_active' || !room.activeCard) {
+      return { error: 'No hay ninguna tarjeta activa.' };
+    }
+    const ac = room.activeCard;
+    const found = this.findCard(room, ac.categoryId, ac.cardId);
+    if (!found || found.card.type !== 'metric' || !found.card.metricConfig) {
+      return { error: 'Esta tarjeta no es de tipo métrica.' };
+    }
+
+    const player = room.players.find((p) => p.id === playerId);
+    if (!player) return { error: 'Jugador no encontrado.' };
+    const team = this.findTeam(room, player.teamId);
+    if (!team) return { error: 'Equipo no encontrado.' };
+
+    // Verify team eligibility
+    if (ac.battle) {
+      if (
+        team.id !== ac.battle.challengerTeamId &&
+        team.id !== ac.battle.defenderTeamId
+      ) {
+        return { error: 'Solo los equipos en batalla pueden enviar su gráfica.' };
+      }
+    } else if (ac.answeringTeamId) {
+      if (team.id !== ac.answeringTeamId) {
+        return { error: 'Solo el equipo que tiene el turno puede enviar su gráfica.' };
+      }
+    } else if (ac.lockedOutTeamIds.includes(team.id)) {
+      return { error: 'Tu equipo ya falló esta tarjeta y no puede volver a intentarlo.' };
+    }
+
+    const config = found.card.metricConfig;
+    const expectedCount = config.points.length - config.revealCount;
+    if (!Array.isArray(values) || values.length !== expectedCount) {
+      return { error: 'Debes completar todos los puntos de la gráfica antes de confirmar.' };
+    }
+
+    const cleanValues = values.map((v) => Number(v));
+    if (cleanValues.some((v) => !Number.isFinite(v))) {
+      return { error: 'Los valores dibujados no son válidos.' };
+    }
+
+    const scored = computeMetricAccuracy(config, cleanValues);
+    if (!ac.metricSubmissions) {
+      ac.metricSubmissions = {};
+    }
+
+    ac.metricSubmissions[team.id] = {
+      teamId: team.id,
+      playerId: player.id,
+      playerName: player.name,
+      submittedAt: Date.now(),
+      values: cleanValues,
+      accuracy: scored.accuracy,
+      passed: scored.passed,
+    };
+
+    this.notify(
+      room,
+      'info',
+      `📈 ${team.emoji} ${team.name} ha confirmado su gráfica`,
+      `Enviada por ${player.name}`
+    );
+    this.pushHistory(
+      room,
+      'card',
+      `📈 ${team.emoji} ${team.name} (${player.name}) envió gráfica en "${found.card.title}" — Exactitud: ${scored.accuracy}%.`,
+      team.id
+    );
+
+    this.emit(room);
+    return {};
+  }
+
+  public clearMetricSubmission(roomId: string, teamId: string): void {
+    const room = this.rooms.get(roomId);
+    if (!room || !room.activeCard?.metricSubmissions) return;
+    delete room.activeCard.metricSubmissions[teamId];
     this.emit(room);
   }
 
@@ -1322,6 +1440,7 @@ export class GameManager {
       type: cardData.type || 'question',
       timeLimitSeconds: cardData.timeLimitSeconds ?? room.settings.defaultCardTimerSeconds,
       imageUrl: cardData.imageUrl?.trim() || undefined,
+      metricConfig: normalizeMetricConfig(cardData.metricConfig),
       status: 'hidden',
     };
     cat.cards.push(card);
@@ -1341,6 +1460,14 @@ export class GameManager {
     });
     if ('imageUrl' in patch && !String(patch.imageUrl || '').trim()) {
       delete found.card.imageUrl;
+    }
+    if ('metricConfig' in patch) {
+      const normalized = normalizeMetricConfig(patch.metricConfig);
+      if (normalized) {
+        found.card.metricConfig = normalized;
+      } else {
+        delete found.card.metricConfig;
+      }
     }
     if (patch.points !== undefined) {
       found.category.cards.sort((a, b) => a.points - b.points);
@@ -1395,6 +1522,7 @@ export class GameManager {
                 type: c.type || 'question',
                 timeLimitSeconds: c.timeLimitSeconds ? Number(c.timeLimitSeconds) : 45,
                 imageUrl: c.imageUrl ? String(c.imageUrl) : undefined,
+                metricConfig: normalizeMetricConfig(c.metricConfig),
                 status: 'hidden',
               }))
             : [],
@@ -1437,6 +1565,12 @@ export class GameManager {
           ...c,
           id: uid('card-'),
           categoryId: newCatId,
+          metricConfig: c.metricConfig
+            ? {
+                ...c.metricConfig,
+                points: c.metricConfig.points.map((pt) => ({ ...pt })),
+              }
+            : undefined,
           status: 'hidden',
           wonByTeamId: null,
           wasBattle: false,
