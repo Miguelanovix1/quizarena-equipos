@@ -536,6 +536,36 @@ io.on('connection', (socket) => {
     }
   );
 
+  socket.on(
+    'player:submitMultipleChoice',
+    (payload: { optionIndex: number }, cb?: (res: unknown) => void) => {
+      const meta = socketMeta.get(socket.id);
+      if (!meta?.roomId || meta.role !== 'player' || !meta.playerId) {
+        if (typeof cb === 'function') cb({ error: 'No estás conectado como jugador.' });
+        return;
+      }
+      const res = manager.submitMultipleChoiceAnswer(
+        meta.roomId,
+        { isAdmin: false, playerId: meta.playerId },
+        payload?.optionIndex
+      );
+      if (typeof cb === 'function') cb(res);
+    }
+  );
+
+  socket.on(
+    'player:submitOrdering',
+    (payload: { orderedIds: string[] }, cb?: (res: unknown) => void) => {
+      const meta = socketMeta.get(socket.id);
+      if (!meta?.roomId || meta.role !== 'player' || !meta.playerId) {
+        if (typeof cb === 'function') cb({ error: 'No estás conectado como jugador.' });
+        return;
+      }
+      const res = manager.submitOrderingAnswer(meta.roomId, meta.playerId, payload?.orderedIds);
+      if (typeof cb === 'function') cb(res);
+    }
+  );
+
   // ---- Admin live controls ----
 
   socket.on('admin:startGame', () => {
@@ -629,6 +659,30 @@ io.on('connection', (socket) => {
   socket.on('admin:clearMetricSubmission', (payload: { teamId: string }) => {
     const ctx = requireAdmin(socket);
     if (ctx && payload?.teamId) manager.clearMetricSubmission(ctx.roomId, payload.teamId);
+  });
+
+  socket.on(
+    'admin:submitMultipleChoice',
+    (payload: { optionIndex: number }, cb?: (res: unknown) => void) => {
+      const ctx = requireAdmin(socket);
+      if (!ctx) return;
+      const res = manager.submitMultipleChoiceAnswer(
+        ctx.roomId,
+        { isAdmin: true },
+        payload?.optionIndex
+      );
+      if (typeof cb === 'function') cb(res);
+    }
+  );
+
+  socket.on('admin:clearOrderingSubmission', (payload: { teamId: string }) => {
+    const ctx = requireAdmin(socket);
+    if (ctx && payload?.teamId) manager.clearOrderingSubmission(ctx.roomId, payload.teamId);
+  });
+
+  socket.on('admin:shuffleTeams', () => {
+    const ctx = requireAdmin(socket);
+    if (ctx) manager.shuffleTeamsNow(ctx.roomId);
   });
 
   socket.on('admin:timer', (payload: { action: 'start' | 'pause' | 'reset'; seconds?: number }) => {
@@ -733,6 +787,13 @@ io.on('connection', (socket) => {
   socket.on('admin:deleteCategory', (payload: { categoryId: string }) => {
     const ctx = requireAdmin(socket);
     if (ctx) manager.deleteCategory(ctx.roomId, payload.categoryId);
+  });
+
+  socket.on('admin:reorderCategories', (payload: { orderedCategoryIds: string[] }) => {
+    const ctx = requireAdmin(socket);
+    if (ctx && Array.isArray(payload?.orderedCategoryIds)) {
+      manager.reorderCategories(ctx.roomId, payload.orderedCategoryIds);
+    }
   });
 
   socket.on('admin:addCard', (payload: { categoryId: string; card: Record<string, unknown> }) => {

@@ -1,6 +1,42 @@
-export type CardType = 'question' | 'riddle' | 'challenge' | 'speed' | 'creative' | 'metric';
+export type CardType =
+  | 'question'
+  | 'riddle'
+  | 'challenge'
+  | 'speed'
+  | 'creative'
+  | 'metric'
+  | 'multiple_choice'
+  | 'ordering';
 
 export type CardStatus = 'hidden' | 'active' | 'completed' | 'failed';
+
+export interface MultipleChoiceConfig {
+  options: [string, string, string, string];
+  correctIndex: number; // 0..3 (-1 when sanitized for players before reveal)
+}
+
+export interface OrderingItem {
+  id: string;
+  name: string;
+  value: number | null; // null when sanitized for players before reveal
+}
+
+export interface OrderingConfig {
+  direction: 'asc' | 'desc';
+  unit?: string;
+  items: OrderingItem[];
+}
+
+export interface OrderingSubmission {
+  teamId: string;
+  playerId: string;
+  playerName: string;
+  submittedAt: number;
+  orderedIds: string[];
+  exactMatches?: number;
+  accuracy?: number;
+  isPerfect?: boolean;
+}
 
 export interface MetricPoint {
   label: string;
@@ -38,6 +74,8 @@ export interface Card {
   timeLimitSeconds?: number;
   imageUrl?: string;
   metricConfig?: MetricConfig;
+  multipleChoiceConfig?: MultipleChoiceConfig;
+  orderingConfig?: OrderingConfig;
   status: CardStatus;
   wonByTeamId?: string | null;
   wasBattle?: boolean;
@@ -145,6 +183,12 @@ export interface ActiveCardState {
   timerPausedRemaining: number | null;
   battle: BattleInfo | null;
   metricSubmissions?: Record<string, MetricSubmission>;
+  mcEliminatedIndices?: number[];
+  mcSelectedIndex?: number | null;
+  mcLastResult?: 'correct' | 'wrong' | null;
+  mcLastTeamId?: string | null;
+  orderingShuffledIds?: string[];
+  orderingSubmissions?: Record<string, OrderingSubmission>;
 }
 
 export interface SelectorState {
@@ -166,6 +210,7 @@ export interface GameSettings {
   autoAssignCardToSelector: boolean;
   defaultCardTimerSeconds: number;
   allowPlayersJoinMidGame: boolean;
+  randomTeamAssignment?: boolean;
 }
 
 export interface HistoryEvent {
@@ -219,4 +264,5 @@ export interface PublicRoomSummary {
     playerCount: number;
   }>;
   allowPlayersJoinMidGame: boolean;
+  randomTeamAssignment?: boolean;
 }

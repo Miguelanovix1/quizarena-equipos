@@ -18,6 +18,8 @@ const CARD_TYPE_LABELS: Record<Card['type'], string> = {
   speed: 'Rapidez',
   creative: 'Creativo',
   metric: 'Métrica',
+  multiple_choice: 'Opciones',
+  ordering: 'Ordenar',
 };
 
 export const GameBoard: React.FC<GameBoardProps> = ({

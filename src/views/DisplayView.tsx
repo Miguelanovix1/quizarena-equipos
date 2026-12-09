@@ -116,6 +116,26 @@ export const DisplayView: React.FC<DisplayViewProps> = ({ room, serverOffsetMs, 
               </div>
             </div>
 
+            {room.players.some((p) => !p.teamId) && (
+              <div className="rounded-2xl border border-amber-400/50 bg-amber-500/10 p-4 text-left space-y-2">
+                <div className="text-sm font-black uppercase tracking-wider text-amber-300">
+                  🎲 Sorteo aleatorio al iniciar — Jugadores conectados ({room.players.filter((p) => !p.teamId).length})
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {room.players
+                    .filter((p) => !p.teamId)
+                    .map((p) => (
+                      <span
+                        key={p.id}
+                        className="rounded-xl bg-slate-950/90 border border-amber-400/30 px-3 py-1.5 text-base font-bold text-white"
+                      >
+                        {p.name}
+                      </span>
+                    ))}
+                </div>
+              </div>
+            )}
+
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 pt-4">
               {room.teams.map((t) => {
                 const members = room.players.filter((p) => p.teamId === t.id);

@@ -233,7 +233,7 @@ export function App() {
           saveSession(null);
           sessionRef.current = null;
         }
-      } else if (saved.role === 'player' && saved.playerName && saved.teamId) {
+      } else if (saved.role === 'player' && saved.playerName && saved.teamId !== undefined) {
         const err = await joinAsPlayer(saved.code, saved.playerName, saved.teamId, saved.playerId);
         if (err) {
           saveSession(null);
@@ -327,6 +327,15 @@ export function App() {
       toggleHint: () => s.emit('admin:toggleHint'),
       toggleAnswer: () => s.emit('admin:toggleAnswer'),
       clearMetricSubmission: (teamId) => s.emit('admin:clearMetricSubmission', { teamId }),
+      submitMultipleChoice: (optionIndex) =>
+        s.emit('admin:submitMultipleChoice', { optionIndex }, (res: { error?: string }) => {
+          if (res?.error) {
+            setGlobalBanner(res.error);
+            setTimeout(() => setGlobalBanner(null), 3500);
+          }
+        }),
+      clearOrderingSubmission: (teamId) => s.emit('admin:clearOrderingSubmission', { teamId }),
+      shuffleTeams: () => s.emit('admin:shuffleTeams'),
       timerControl: (action, seconds) => s.emit('admin:timer', { action, seconds }),
       judgeCorrect: (teamId) =>
         s.emit('admin:judgeCorrect', { teamId }, (res: { error?: string }) => {
@@ -369,6 +378,8 @@ export function App() {
       addCategory: (data) => s.emit('admin:addCategory', data),
       updateCategory: (categoryId, patch) => s.emit('admin:updateCategory', { categoryId, patch }),
       deleteCategory: (categoryId) => s.emit('admin:deleteCategory', { categoryId }),
+      reorderCategories: (orderedCategoryIds) =>
+        s.emit('admin:reorderCategories', { orderedCategoryIds }),
       addCard: (categoryId, card: Partial<Card>) => s.emit('admin:addCard', { categoryId, card }),
       updateCard: (categoryId, cardId, patch) =>
         s.emit('admin:updateCard', { categoryId, cardId, patch }),
@@ -448,6 +459,26 @@ export function App() {
           }
           onSubmitMetric={(values) =>
             getSocket().emit('player:submitMetric', { values }, (res: { error?: string }) => {
+              if (res?.error) {
+                setGlobalBanner(res.error);
+                setTimeout(() => setGlobalBanner(null), 3500);
+              }
+            })
+          }
+          onSubmitMultipleChoice={(optionIndex) =>
+            getSocket().emit(
+              'player:submitMultipleChoice',
+              { optionIndex },
+              (res: { error?: string }) => {
+                if (res?.error) {
+                  setGlobalBanner(res.error);
+                  setTimeout(() => setGlobalBanner(null), 3500);
+                }
+              }
+            )
+          }
+          onSubmitOrdering={(orderedIds) =>
+            getSocket().emit('player:submitOrdering', { orderedIds }, (res: { error?: string }) => {
               if (res?.error) {
                 setGlobalBanner(res.error);
                 setTimeout(() => setGlobalBanner(null), 3500);

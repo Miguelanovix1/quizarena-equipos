@@ -44,6 +44,9 @@ export interface AdminActions {
   toggleHint: () => void;
   toggleAnswer: () => void;
   clearMetricSubmission: (teamId: string) => void;
+  submitMultipleChoice: (optionIndex: number) => void;
+  clearOrderingSubmission: (teamId: string) => void;
+  shuffleTeams: () => void;
   timerControl: (action: 'start' | 'pause' | 'reset', seconds?: number) => void;
   judgeCorrect: (teamId?: string) => void;
   judgeWrongRebound: (autoLaunchCountdown: boolean) => void;
@@ -61,6 +64,7 @@ export interface AdminActions {
   addCategory: (data: { name: string; icon: string; color: string; rowPoints?: number[] }) => void;
   updateCategory: (categoryId: string, patch: { name?: string; icon?: string; color?: string }) => void;
   deleteCategory: (categoryId: string) => void;
+  reorderCategories: (orderedCategoryIds: string[]) => void;
   addCard: (categoryId: string, card: Partial<Card>) => void;
   updateCard: (categoryId: string, cardId: string, patch: Partial<Card>) => void;
   deleteCard: (categoryId: string, cardId: string) => void;
@@ -357,36 +361,68 @@ export const AdminView: React.FC<AdminViewProps> = ({
 
             {/* LOBBY START BANNER */}
             {room.phase === 'lobby' && (
-              <div className="rounded-3xl border border-emerald-500/40 bg-gradient-to-br from-emerald-950/50 via-slate-900 to-slate-900 p-5 sm:p-6 shadow-xl flex flex-col sm:flex-row items-center justify-between gap-4">
-                <div>
-                  <div className="text-xs font-black uppercase tracking-wider text-emerald-300">
-                    Sala en espera (Lobby)
+              <div className="rounded-3xl border border-emerald-500/40 bg-gradient-to-br from-emerald-950/50 via-slate-900 to-slate-900 p-5 sm:p-6 shadow-xl space-y-4">
+                <div className="flex flex-col sm:flex-row items-center justify-between gap-4">
+                  <div>
+                    <div className="text-xs font-black uppercase tracking-wider text-emerald-300">
+                      Sala en espera (Lobby){room.settings.randomTeamAssignment ? ' · 🎲 Sorteo Aleatorio Activo' : ''}
+                    </div>
+                    <h2 className="mt-1 text-xl sm:text-2xl font-black text-white">
+                      Comparte el código <span className="font-mono text-indigo-300">{room.playerCode}</span> para que se unan los jugadores
+                    </h2>
+                    <p className="mt-1 text-xs sm:text-sm text-slate-300">
+                      Ya hay <strong className="text-white">{room.players.length}</strong> jugador(es) conectados para {room.teams.length} equipos.
+                      {room.settings.randomTeamAssignment
+                        ? ' Al pulsar Iniciar se repartirán aleatoriamente y de forma equitativa.'
+                        : ' También pueden unirse con la partida ya empezada.'}
+                    </p>
                   </div>
-                  <h2 className="mt-1 text-xl sm:text-2xl font-black text-white">
-                    Comparte el código <span className="font-mono text-indigo-300">{room.playerCode}</span> para que se unan los equipos
-                  </h2>
-                  <p className="mt-1 text-xs sm:text-sm text-slate-300">
-                    Ya hay <strong className="text-white">{room.players.length}</strong> jugador(es) conectados en {room.teams.length} equipos. También pueden unirse con la partida ya empezada.
-                  </p>
+                  <div className="flex flex-wrap gap-2 w-full sm:w-auto">
+                    <button
+                      type="button"
+                      onClick={() => setQrOpen(true)}
+                      className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-2 rounded-2xl border border-indigo-400/50 bg-indigo-600/20 hover:bg-indigo-600/35 px-4 py-3 text-sm font-bold text-indigo-100 cursor-pointer"
+                    >
+                      <QrCode className="h-4 w-4" />
+                      Ver QR
+                    </button>
+                    <button
+                      type="button"
+                      onClick={actions.startGame}
+                      className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-400 hover:to-teal-400 px-6 py-3 text-sm sm:text-base font-black text-slate-950 shadow-lg cursor-pointer"
+                    >
+                      <Play className="h-5 w-5 fill-slate-950" />
+                      {room.settings.randomTeamAssignment
+                        ? '🎲 Sortear Equipos e Iniciar'
+                        : '¡Iniciar Partida!'}
+                    </button>
+                  </div>
                 </div>
-                <div className="flex flex-wrap gap-2 w-full sm:w-auto">
-                  <button
-                    type="button"
-                    onClick={() => setQrOpen(true)}
-                    className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-2 rounded-2xl border border-indigo-400/50 bg-indigo-600/20 hover:bg-indigo-600/35 px-4 py-3 text-sm font-bold text-indigo-100 cursor-pointer"
-                  >
-                    <QrCode className="h-4 w-4" />
-                    Ver QR
-                  </button>
-                  <button
-                    type="button"
-                    onClick={actions.startGame}
-                    className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-400 hover:to-teal-400 px-6 py-3 text-sm sm:text-base font-black text-slate-950 shadow-lg cursor-pointer"
-                  >
-                    <Play className="h-5 w-5 fill-slate-950" />
-                    ¡Iniciar Partida!
-                  </button>
-                </div>
+
+                {room.players.some((p) => !p.teamId) && (
+                  <div className="rounded-2xl border border-amber-400/40 bg-amber-500/10 p-3.5 space-y-2">
+                    <div className="text-xs font-black uppercase tracking-wider text-amber-300">
+                      🎲 Jugadores esperando el sorteo ({room.players.filter((p) => !p.teamId).length})
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {room.players
+                        .filter((p) => !p.teamId)
+                        .map((p) => (
+                          <span
+                            key={p.id}
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-amber-400/30 bg-slate-950/80 px-2.5 py-1 text-xs font-bold text-white"
+                          >
+                            <span
+                              className={`h-2 w-2 rounded-full ${
+                                p.connected ? 'bg-emerald-400' : 'bg-slate-600'
+                              }`}
+                            />
+                            {p.name}
+                          </span>
+                        ))}
+                    </div>
+                  </div>
+                )}
               </div>
             )}
 
@@ -406,6 +442,8 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 onToggleAnswer={actions.toggleAnswer}
                 onTimerControl={actions.timerControl}
                 onClearMetricSubmission={actions.clearMetricSubmission}
+                onSubmitMultipleChoice={actions.submitMultipleChoice}
+                onClearOrderingSubmission={actions.clearOrderingSubmission}
               />
             )}
 
@@ -614,6 +652,38 @@ export const AdminView: React.FC<AdminViewProps> = ({
               </div>
             </form>
 
+            {/* Shuffle / Unassigned Waiting Pool */}
+            {(room.players.length > 0 || room.settings.randomTeamAssignment) && (
+              <div className="rounded-2xl border border-amber-400/40 bg-amber-500/10 p-4 flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <div className="text-xs font-black uppercase tracking-wider text-amber-300">
+                    🎲 Reparto Aleatorio y Equitativo de Equipos
+                  </div>
+                  <p className="text-xs text-slate-300 mt-0.5">
+                    {room.players.filter((p) => !p.teamId).length > 0
+                      ? `Hay ${room.players.filter((p) => !p.teamId).length} jugador(es) esperando asignación en el lobby.`
+                      : `Mezcla y reparte equitativamente a los ${room.players.length} jugador(es) entre los ${room.teams.length} equipos disponibles.`}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={room.players.length === 0}
+                  onClick={() => {
+                    if (
+                      confirm(
+                        '¿Sortear y repartir a todos los jugadores de forma aleatoria y equitativa entre los equipos?'
+                      )
+                    ) {
+                      actions.shuffleTeams();
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 disabled:opacity-40 px-4 py-2 text-xs font-black text-slate-950 cursor-pointer"
+                >
+                  🎲 Sortear Equipos Ahora
+                </button>
+              </div>
+            )}
+
             {/* Teams List */}
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
               {room.teams.map((team) => {
@@ -795,6 +865,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
             onAddCategory={actions.addCategory}
             onUpdateCategory={actions.updateCategory}
             onDeleteCategory={actions.deleteCategory}
+            onReorderCategories={actions.reorderCategories}
             onAddCard={actions.addCard}
             onUpdateCard={actions.updateCard}
             onDeleteCard={actions.deleteCard}
@@ -890,6 +961,11 @@ export const AdminView: React.FC<AdminViewProps> = ({
               {/* Toggles */}
               <div className="space-y-3 pt-2 border-t border-slate-800">
                 {[
+                  {
+                    key: 'randomTeamAssignment' as const,
+                    title: '🎲 Asignar equipos aleatoriamente al iniciar la partida',
+                    desc: 'Los jugadores solo introducen su nombre y no saben su equipo hasta que inicies el juego, repartiéndolos de forma aleatoria y equitativa.',
+                  },
                   {
                     key: 'battleEnabled' as const,
                     title: '⚔️ Activar Modo Batalla',

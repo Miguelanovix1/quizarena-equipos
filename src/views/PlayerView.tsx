@@ -32,6 +32,8 @@ interface PlayerViewProps {
   onSetBattleMode: (armed: boolean, targetTeamId: string | null) => void;
   onSelectCard: (categoryId: string, cardId: string) => void;
   onSubmitMetric: (values: number[]) => void;
+  onSubmitMultipleChoice: (optionIndex: number) => void;
+  onSubmitOrdering: (orderedIds: string[]) => void;
   onLeave: () => void;
 }
 
@@ -54,6 +56,8 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
   onSetBattleMode,
   onSelectCard,
   onSubmitMetric,
+  onSubmitMultipleChoice,
+  onSubmitOrdering,
   onLeave,
 }) => {
   const [tab, setTab] = React.useState<'game' | 'team' | 'ranking'>('game');
@@ -146,16 +150,18 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
                 border: `2px solid ${myTeam?.color ?? '#6366f1'}`,
               }}
             >
-              {myTeam?.emoji ?? '🎮'}
+              {myTeam?.emoji ?? (room.settings.randomTeamAssignment ? '🎲' : '🎮')}
             </div>
             <div className="min-w-0">
               <div className="flex items-center gap-1.5">
                 <span className="font-black text-sm sm:text-base text-white truncate">
-                  {myTeam?.name ?? 'Equipo'}
+                  {myTeam?.name ?? (room.settings.randomTeamAssignment ? 'Equipo sorpresa' : 'Equipo')}
                 </span>
-                <span className="rounded-md bg-amber-500/20 border border-amber-400/40 px-1.5 py-0.5 text-xs font-black text-amber-300 tabular-nums">
-                  {myTeam?.score ?? 0} pts
-                </span>
+                {myTeam && (
+                  <span className="rounded-md bg-amber-500/20 border border-amber-400/40 px-1.5 py-0.5 text-xs font-black text-amber-300 tabular-nums">
+                    {myTeam.score} pts
+                  </span>
+                )}
               </div>
               <div className="flex items-center gap-2 text-[11px] text-slate-400">
                 <span className="truncate font-semibold text-slate-300">{me?.name}</span>
@@ -233,14 +239,45 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
             {room.phase === 'lobby' && (
               <div className="rounded-3xl border border-indigo-400/30 bg-slate-900/90 p-6 text-center shadow-xl space-y-4">
                 <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl bg-indigo-500/20 text-3xl animate-bounce">
-                  {myTeam?.emoji ?? '🎮'}
+                  {myTeam?.emoji ?? (room.settings.randomTeamAssignment ? '🎲' : '🎮')}
                 </div>
                 <div>
                   <h2 className="text-2xl font-black text-white">¡Estás dentro, {me?.name}!</h2>
                   <p className="mt-1 text-sm text-slate-400">
-                    Esperando a que el administrador inicie <span className="text-white font-bold">{room.name}</span>...
+                    {room.settings.randomTeamAssignment && !myTeam
+                      ? '🎲 Cuando todos estéis conectados, el administrador sorteará los equipos de forma aleatoria y equitativa.'
+                      : (
+                        <>
+                          Esperando a que el administrador inicie{' '}
+                          <span className="text-white font-bold">{room.name}</span>...
+                        </>
+                      )}
                   </p>
                 </div>
+
+                {room.players.some((p) => !p.teamId) && (
+                  <div className="rounded-2xl border border-amber-400/40 bg-amber-500/10 p-4 text-left space-y-2">
+                    <div className="text-xs font-black uppercase tracking-wider text-amber-300">
+                      🎲 Jugadores en sala de espera para el sorteo ({room.players.filter((p) => !p.teamId).length})
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {room.players
+                        .filter((p) => !p.teamId)
+                        .map((p) => (
+                          <span
+                            key={p.id}
+                            className={`rounded-lg px-2.5 py-1 text-xs font-bold border ${
+                              p.id === me?.id
+                                ? 'border-amber-400 bg-amber-500/25 text-amber-100'
+                                : 'border-slate-700 bg-slate-950/80 text-slate-200'
+                            }`}
+                          >
+                            {p.name}
+                          </span>
+                        ))}
+                    </div>
+                  </div>
+                )}
 
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-2">
                   {room.teams.map((t) => {
@@ -260,7 +297,9 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
                         </div>
                         <div className="mt-1.5 flex flex-wrap gap-1">
                           {members.length === 0 ? (
-                            <span className="text-[11px] text-slate-500">Sin jugadores aún</span>
+                            <span className="text-[11px] text-slate-500">
+                              {room.settings.randomTeamAssignment ? 'Esperando sorteo...' : 'Sin jugadores aún'}
+                            </span>
                           ) : (
                             members.map((m) => (
                               <span
@@ -287,6 +326,8 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
                 role="player"
                 myTeamId={myTeam?.id}
                 onSubmitMetric={onSubmitMetric}
+                onSubmitMultipleChoice={onSubmitMultipleChoice}
+                onSubmitOrdering={onSubmitOrdering}
               />
             )}
 
@@ -387,6 +428,16 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
         )}
 
         {/* MY TEAM & BUZZ HISTORY TAB */}
+        {tab === 'team' && !myTeam && (
+          <div className="rounded-3xl border border-amber-400/40 bg-slate-900/90 p-8 text-center space-y-3">
+            <div className="text-4xl">🎲</div>
+            <h2 className="text-xl font-black text-white">Equipo todavía por sortear</h2>
+            <p className="text-sm text-slate-400">
+              En cuanto el administrador inicie la partida, se sortearán los equipos de forma aleatoria y equitativa y podrás ver aquí a tus compañeros.
+            </p>
+          </div>
+        )}
+
         {tab === 'team' && myTeam && (
           <div className="space-y-4">
             {/* Team Summary Hero */}

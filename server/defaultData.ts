@@ -11,6 +11,7 @@ export function createDefaultSettings(): GameSettings {
     autoAssignCardToSelector: true,
     defaultCardTimerSeconds: 45,
     allowPlayersJoinMidGame: true,
+    randomTeamAssignment: false,
   };
 }
 

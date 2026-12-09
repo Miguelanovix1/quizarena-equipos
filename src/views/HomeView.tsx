@@ -99,13 +99,18 @@ export const HomeView: React.FC<HomeViewProps> = ({
       setError('Escribe tu nombre o apodo.');
       return;
     }
-    if (!selectedTeamId) {
+    const isRandom = Boolean(summary.randomTeamAssignment);
+    if (!isRandom && !selectedTeamId) {
       setError('Selecciona un equipo.');
       return;
     }
     setLoading(true);
     setError(null);
-    const err = await onJoinAsPlayer(summary.playerCode, playerName.trim(), selectedTeamId);
+    const err = await onJoinAsPlayer(
+      summary.playerCode,
+      playerName.trim(),
+      isRandom ? '' : selectedTeamId
+    );
     if (err) setError(err);
     setLoading(false);
   };
@@ -280,7 +285,11 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
             <div>
               <h2 className="text-xl font-black text-white">{summary?.name}</h2>
-              <p className="text-xs text-slate-400">Escribe tu nombre y únete a tu equipo</p>
+              <p className="text-xs text-slate-400">
+                {summary?.randomTeamAssignment
+                  ? 'Escribe tu nombre para entrar al sorteo aleatorio de equipos'
+                  : 'Escribe tu nombre y únete a tu equipo'}
+              </p>
             </div>
 
             <div>
@@ -298,50 +307,62 @@ export const HomeView: React.FC<HomeViewProps> = ({
               />
             </div>
 
-            <div>
-              <label className="block text-xs font-extrabold uppercase tracking-wider text-slate-400 mb-2">
-                Elige tu Equipo
-              </label>
-              <div className="grid grid-cols-1 gap-2">
-                {summary?.teams.map((t) => {
-                  const active = selectedTeamId === t.id;
-                  return (
-                    <button
-                      key={t.id}
-                      type="button"
-                      onClick={() => setSelectedTeamId(t.id)}
-                      className={`flex items-center justify-between rounded-2xl border-2 p-3 text-left transition cursor-pointer ${
-                        active
-                          ? 'scale-[1.01] shadow-lg'
-                          : 'border-slate-800 bg-slate-950/70 hover:border-slate-700'
-                      }`}
-                      style={
-                        active
-                          ? {
-                              borderColor: t.color,
-                              backgroundColor: `${t.color}22`,
-                            }
-                          : undefined
-                      }
-                    >
-                      <div className="flex items-center gap-3">
-                        <span
-                          className="flex h-10 w-10 items-center justify-center rounded-xl text-xl"
-                          style={{ backgroundColor: `${t.color}33`, border: `1.5px solid ${t.color}` }}
-                        >
-                          {t.emoji}
-                        </span>
-                        <span className="font-extrabold text-white">{t.name}</span>
-                      </div>
-                      <span className="inline-flex items-center gap-1 rounded-full bg-slate-900/90 px-2.5 py-1 text-xs font-bold text-slate-300">
-                        <Users className="h-3.5 w-3.5" />
-                        {t.playerCount}
-                      </span>
-                    </button>
-                  );
-                })}
+            {summary?.randomTeamAssignment ? (
+              <div className="rounded-2xl border border-amber-400/40 bg-amber-500/10 p-4 text-center space-y-1.5">
+                <div className="text-2xl">🎲</div>
+                <div className="text-sm font-black text-amber-200">
+                  Equipos sorpresa (Asignación aleatoria)
+                </div>
+                <p className="text-xs text-slate-300">
+                  Cuando todos estéis dentro y el administrador inicie la partida, se os repartirá automáticamente de forma aleatoria y equitativa entre los {summary.teams.length} equipos.
+                </p>
               </div>
-            </div>
+            ) : (
+              <div>
+                <label className="block text-xs font-extrabold uppercase tracking-wider text-slate-400 mb-2">
+                  Elige tu Equipo
+                </label>
+                <div className="grid grid-cols-1 gap-2">
+                  {summary?.teams.map((t) => {
+                    const active = selectedTeamId === t.id;
+                    return (
+                      <button
+                        key={t.id}
+                        type="button"
+                        onClick={() => setSelectedTeamId(t.id)}
+                        className={`flex items-center justify-between rounded-2xl border-2 p-3 text-left transition cursor-pointer ${
+                          active
+                            ? 'scale-[1.01] shadow-lg'
+                            : 'border-slate-800 bg-slate-950/70 hover:border-slate-700'
+                        }`}
+                        style={
+                          active
+                            ? {
+                                borderColor: t.color,
+                                backgroundColor: `${t.color}22`,
+                              }
+                            : undefined
+                        }
+                      >
+                        <div className="flex items-center gap-3">
+                          <span
+                            className="flex h-10 w-10 items-center justify-center rounded-xl text-xl"
+                            style={{ backgroundColor: `${t.color}33`, border: `1.5px solid ${t.color}` }}
+                          >
+                            {t.emoji}
+                          </span>
+                          <span className="font-extrabold text-white">{t.name}</span>
+                        </div>
+                        <span className="inline-flex items-center gap-1 rounded-full bg-slate-900/90 px-2.5 py-1 text-xs font-bold text-slate-300">
+                          <Users className="h-3.5 w-3.5" />
+                          {t.playerCount}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
 
             <button
               type="submit"

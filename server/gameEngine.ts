@@ -23,6 +23,14 @@ import {
   normalizeMetricConfig,
   sanitizeMetricConfigForPlayer,
 } from './metricUtils.js';
+import {
+  computeOrderingScore,
+  normalizeMultipleChoiceConfig,
+  normalizeOrderingConfig,
+  sanitizeMultipleChoiceForPlayer,
+  sanitizeOrderingForPlayer,
+  shuffleOrderingIds,
+} from './questionUtils.js';
 
 function uid(prefix = ''): string {
   return `${prefix}${crypto.randomBytes(4).toString('hex')}`;
@@ -98,6 +106,7 @@ export class GameManager {
       playerCode: room.playerCode,
       phase: room.phase,
       allowPlayersJoinMidGame: room.settings.allowPlayersJoinMidGame,
+      randomTeamAssignment: Boolean(room.settings.randomTeamAssignment),
       teams: room.teams.map((t) => ({
         id: t.id,
         name: t.name,
@@ -140,6 +149,22 @@ export class GameManager {
                 ])
               )
             : undefined,
+          orderingSubmissions: room.activeCard.orderingSubmissions
+            ? Object.fromEntries(
+                Object.entries(room.activeCard.orderingSubmissions).map(([tid, sub]) => [
+                  tid,
+                  answerRevealed
+                    ? sub
+                    : {
+                        teamId: sub.teamId,
+                        playerId: sub.playerId,
+                        playerName: sub.playerName,
+                        submittedAt: sub.submittedAt,
+                        orderedIds: sub.orderedIds,
+                      },
+                ])
+              )
+            : undefined,
         }
       : null;
 
@@ -159,6 +184,8 @@ export class GameManager {
               answer: '',
               imageUrl: undefined,
               metricConfig: undefined,
+              multipleChoiceConfig: undefined,
+              orderingConfig: undefined,
             };
           }
           if (card.id === activeCardId) {
@@ -167,6 +194,15 @@ export class GameManager {
               hint: hintRevealed ? card.hint : undefined,
               answer: answerRevealed ? card.answer : '',
               metricConfig: sanitizeMetricConfigForPlayer(card.metricConfig, answerRevealed),
+              multipleChoiceConfig: sanitizeMultipleChoiceForPlayer(
+                card.multipleChoiceConfig,
+                answerRevealed
+              ),
+              orderingConfig: sanitizeOrderingForPlayer(
+                card.orderingConfig,
+                answerRevealed,
+                room.activeCard?.orderingShuffledIds
+              ),
             };
           }
           // Completed or failed cards keep title & prompt; answer stays hidden unless revealed or completed
@@ -175,6 +211,9 @@ export class GameManager {
             hint: undefined,
             answer: card.status === 'completed' ? card.answer : '',
             metricConfig: card.status === 'completed' ? card.metricConfig : undefined,
+            multipleChoiceConfig:
+              card.status === 'completed' ? card.multipleChoiceConfig : undefined,
+            orderingConfig: card.status === 'completed' ? card.orderingConfig : undefined,
           };
         }),
       })),
@@ -329,22 +368,88 @@ export class GameManager {
     const cleanName = payload.name?.trim().slice(0, 28);
     if (!cleanName) return { error: 'Debes introducir tu nombre.' };
 
-    const team = room.teams.find((t) => t.id === payload.teamId);
-    if (!team) return { error: 'El equipo seleccionado no existe.' };
+    const isRandomMode = Boolean(room.settings.randomTeamAssignment);
+    let assignedTeamId = '';
+    let assignedTeam: Team | undefined;
+
+    if (isRandomMode && room.phase === 'lobby') {
+      // Keep team unassigned until admin starts the game and runs the equitable random draw
+      assignedTeamId = '';
+    } else if (isRandomMode && room.phase !== 'lobby') {
+      // Late joiner in random mode: assign randomly among the teams with the fewest current members
+      const counts = room.teams.map((t) => ({
+        team: t,
+        count: room.players.filter((p) => p.teamId === t.id).length,
+      }));
+      const minCount = Math.min(...counts.map((c) => c.count));
+      const smallest = counts.filter((c) => c.count === minCount);
+      const picked = smallest[Math.floor(Math.random() * smallest.length)]?.team;
+      if (!picked) return { error: 'No hay equipos disponibles.' };
+      assignedTeam = picked;
+      assignedTeamId = picked.id;
+    } else {
+      const team = room.teams.find((t) => t.id === payload.teamId);
+      if (!team) return { error: 'El equipo seleccionado no existe.' };
+      assignedTeam = team;
+      assignedTeamId = team.id;
+    }
 
     const newPlayer: Player = {
       id: payload.playerId || uid('plr-'),
       socketId,
       name: cleanName,
-      teamId: team.id,
+      teamId: assignedTeamId,
       connected: true,
       joinedAt: Date.now(),
       buzzHistory: [],
     };
     room.players.push(newPlayer);
-    this.pushHistory(room, 'system', `${newPlayer.name} se unió a ${team.emoji} ${team.name}.`, team.id);
+    this.pushHistory(
+      room,
+      'system',
+      assignedTeam
+        ? `${newPlayer.name} se unió a ${assignedTeam.emoji} ${assignedTeam.name}.`
+        : `${newPlayer.name} entró en la sala de espera (sorteo aleatorio de equipos).`,
+      assignedTeam?.id
+    );
     this.emit(room);
     return { player: newPlayer };
+  }
+
+  private assignPlayersRandomlyEquitably(room: RoomState): void {
+    if (room.teams.length === 0 || room.players.length === 0) return;
+
+    // Fisher-Yates shuffle players
+    const shuffledPlayers = [...room.players];
+    for (let i = shuffledPlayers.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [shuffledPlayers[i], shuffledPlayers[j]] = [shuffledPlayers[j], shuffledPlayers[i]];
+    }
+
+    // Fisher-Yates shuffle teams so any +1 remainder is also fair/random
+    const shuffledTeams = [...room.teams];
+    for (let i = shuffledTeams.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [shuffledTeams[i], shuffledTeams[j]] = [shuffledTeams[j], shuffledTeams[i]];
+    }
+
+    for (let i = 0; i < shuffledPlayers.length; i++) {
+      shuffledPlayers[i].teamId = shuffledTeams[i % shuffledTeams.length].id;
+    }
+  }
+
+  public shuffleTeamsNow(roomId: string): void {
+    const room = this.rooms.get(roomId);
+    if (!room || room.teams.length === 0) return;
+    this.assignPlayersRandomlyEquitably(room);
+    this.notify(
+      room,
+      'success',
+      '🎲 ¡Equipos sorteados aleatoriamente!',
+      'Todos los jugadores han sido repartidos de forma equitativa.'
+    );
+    this.pushHistory(room, 'system', '🎲 El administrador sorteó aleatoriamente todos los equipos.');
+    this.emit(room);
   }
 
   public disconnectSocket(socketId: string): void {
@@ -372,13 +477,35 @@ export class GameManager {
     if (!room) return;
     if (room.teams.length === 0) return;
     this.clearTimers(roomId);
+
+    const shouldAssignRandom =
+      Boolean(room.settings.randomTeamAssignment) ||
+      room.players.some((p) => !p.teamId || !room.teams.some((t) => t.id === p.teamId));
+
+    if (shouldAssignRandom && room.players.length > 0) {
+      this.assignPlayersRandomlyEquitably(room);
+    }
+
     room.phase = 'board_idle';
     room.buzz = null;
     room.selector = null;
     room.activeCard = null;
     room.showLeaderboardOverlay = false;
-    this.notify(room, 'info', '¡Comienza la partida!', 'Esperando a que el administrador lance la cuenta atrás.');
-    this.pushHistory(room, 'system', '¡La partida ha comenzado!');
+    this.notify(
+      room,
+      shouldAssignRandom ? 'success' : 'info',
+      shouldAssignRandom ? '🎲 ¡Equipos sorteados! ¡Comienza la partida!' : '¡Comienza la partida!',
+      shouldAssignRandom
+        ? 'Mira tu equipo asignado arriba. Esperando la primera cuenta atrás.'
+        : 'Esperando a que el administrador lance la cuenta atrás.'
+    );
+    this.pushHistory(
+      room,
+      'system',
+      shouldAssignRandom
+        ? '🎲 Equipos asignados de forma aleatoria y equitativa. ¡Comienza la partida!'
+        : '¡La partida ha comenzado!'
+    );
     this.emit(room);
   }
 
@@ -815,6 +942,15 @@ export class GameManager {
       timerPausedRemaining: duration > 0 ? duration : null,
       battle,
       metricSubmissions: {},
+      mcEliminatedIndices: [],
+      mcSelectedIndex: null,
+      mcLastResult: null,
+      mcLastTeamId: null,
+      orderingShuffledIds:
+        found.card.type === 'ordering' && found.card.orderingConfig
+          ? shuffleOrderingIds(found.card.orderingConfig)
+          : undefined,
+      orderingSubmissions: {},
     };
     room.phase = 'card_active';
 
@@ -978,6 +1114,198 @@ export class GameManager {
     this.emit(room);
   }
 
+  public submitMultipleChoiceAnswer(
+    roomId: string,
+    actor: { isAdmin: boolean; playerId?: string },
+    optionIndex: number
+  ): { error?: string; correct?: boolean } {
+    const room = this.rooms.get(roomId);
+    if (!room || room.phase !== 'card_active' || !room.activeCard) {
+      return { error: 'No hay ninguna tarjeta activa.' };
+    }
+    const ac = room.activeCard;
+    const found = this.findCard(room, ac.categoryId, ac.cardId);
+    if (!found || found.card.type !== 'multiple_choice' || !found.card.multipleChoiceConfig) {
+      return { error: 'Esta tarjeta no es de tipo opciones.' };
+    }
+    if (ac.mcLastResult === 'correct') {
+      return { error: 'Esta pregunta ya fue acertada.' };
+    }
+
+    const idx = Math.floor(Number(optionIndex));
+    if (!Number.isInteger(idx) || idx < 0 || idx > 3) {
+      return { error: 'Opción no válida.' };
+    }
+
+    const eliminated = ac.mcEliminatedIndices ?? [];
+    if (eliminated.includes(idx)) {
+      return { error: 'Esa opción ya fue descartada.' };
+    }
+
+    let answeringTeam: Team | undefined;
+    if (actor.isAdmin) {
+      answeringTeam = this.findTeam(room, ac.answeringTeamId);
+      if (!answeringTeam) {
+        return { error: 'Asigna primero qué equipo está respondiendo.' };
+      }
+    } else {
+      const player = room.players.find((p) => p.id === actor.playerId);
+      if (!player) return { error: 'Jugador no encontrado.' };
+      if (!ac.answeringTeamId) {
+        return { error: 'Espera a que se asigne el turno o se lance el BUZZ.' };
+      }
+      if (player.teamId !== ac.answeringTeamId) {
+        return { error: 'Solo el equipo que tiene el turno puede elegir una opción.' };
+      }
+      if (ac.lockedOutTeamIds.includes(player.teamId)) {
+        return { error: 'Tu equipo ya respondió esta tarjeta y no puede volver a intentarlo.' };
+      }
+      answeringTeam = this.findTeam(room, player.teamId);
+    }
+
+    if (!answeringTeam) return { error: 'Equipo no encontrado.' };
+
+    const letters = ['A', 'B', 'C', 'D'];
+    const mc = found.card.multipleChoiceConfig;
+    const isCorrect = idx === mc.correctIndex;
+
+    ac.mcSelectedIndex = idx;
+    ac.mcLastTeamId = answeringTeam.id;
+
+    if (isCorrect) {
+      ac.mcLastResult = 'correct';
+      ac.answerRevealed = true;
+      this.notify(
+        room,
+        'success',
+        `✅ ¡OPCIÓN CORRECTA (${letters[idx]}) de ${answeringTeam.emoji} ${answeringTeam.name}!`,
+        `El administrador ya puede asignar los +${ac.currentPoints} pts.`
+      );
+      this.pushHistory(
+        room,
+        'card',
+        `✅ ${answeringTeam.emoji} ${answeringTeam.name} acertó la opción ${letters[idx]} en "${found.card.title}".`,
+        answeringTeam.id
+      );
+      this.emit(room);
+      return { correct: true };
+    }
+
+    // Wrong option: cross it out, lock out this team permanently for this card, clear turn so admin decides rebound!
+    if (!ac.mcEliminatedIndices) ac.mcEliminatedIndices = [];
+    if (!ac.mcEliminatedIndices.includes(idx)) {
+      ac.mcEliminatedIndices.push(idx);
+    }
+    if (!ac.lockedOutTeamIds.includes(answeringTeam.id)) {
+      ac.lockedOutTeamIds.push(answeringTeam.id);
+    }
+    this.updateBuzzOutcome(room, ac.answeringPlayerId, ac.activeBuzzHistoryId, 'wrong');
+
+    ac.mcLastResult = 'wrong';
+    ac.answeringTeamId = null;
+    ac.answeringPlayerId = null;
+    ac.answeringPlayerName = null;
+    ac.activeBuzzHistoryId = null;
+
+    if (ac.timerEndsAt) {
+      ac.timerPausedRemaining = Math.max(0, Math.ceil((ac.timerEndsAt - Date.now()) / 1000));
+      ac.timerEndsAt = null;
+    }
+
+    const remainingOpts = 4 - ac.mcEliminatedIndices.length;
+    this.notify(
+      room,
+      'error',
+      `❌ ¡FALLO! ${answeringTeam.emoji} ${answeringTeam.name} eligió ${letters[idx]}`,
+      remainingOpts >= 2
+        ? `Opción ${letters[idx]} tachada (quedan ${remainingOpts}). El admin puede lanzar rebote.`
+        : 'Solo queda 1 opción disponible — sin más rebotes posibles.'
+    );
+    this.pushHistory(
+      room,
+      'card',
+      `❌ ${answeringTeam.emoji} ${answeringTeam.name} falló eligiendo ${letters[idx]} ("${mc.options[idx]}") en "${found.card.title}".`,
+      answeringTeam.id
+    );
+    this.emit(room);
+    return { correct: false };
+  }
+
+  public submitOrderingAnswer(
+    roomId: string,
+    playerId: string,
+    orderedIds: string[]
+  ): { error?: string } {
+    const room = this.rooms.get(roomId);
+    if (!room || room.phase !== 'card_active' || !room.activeCard) {
+      return { error: 'No hay ninguna tarjeta activa.' };
+    }
+    const ac = room.activeCard;
+    const found = this.findCard(room, ac.categoryId, ac.cardId);
+    if (!found || found.card.type !== 'ordering' || !found.card.orderingConfig) {
+      return { error: 'Esta tarjeta no es de tipo ordenar.' };
+    }
+
+    const player = room.players.find((p) => p.id === playerId);
+    if (!player) return { error: 'Jugador no encontrado.' };
+    const team = this.findTeam(room, player.teamId);
+    if (!team) return { error: 'Equipo no encontrado.' };
+
+    // All teams participate simultaneously in normal mode; in Battle only the 2 duelists
+    if (ac.battle) {
+      if (team.id !== ac.battle.challengerTeamId && team.id !== ac.battle.defenderTeamId) {
+        return { error: 'Solo los equipos en batalla pueden enviar su orden.' };
+      }
+    }
+
+    const config = found.card.orderingConfig;
+    const validIds = new Set(config.items.map((it) => it.id));
+    if (
+      !Array.isArray(orderedIds) ||
+      orderedIds.length !== config.items.length ||
+      new Set(orderedIds).size !== config.items.length ||
+      orderedIds.some((id) => !validIds.has(id))
+    ) {
+      return { error: 'El orden enviado no contiene todos los elementos correctamente.' };
+    }
+
+    const scored = computeOrderingScore(config, orderedIds);
+    if (!ac.orderingSubmissions) ac.orderingSubmissions = {};
+
+    ac.orderingSubmissions[team.id] = {
+      teamId: team.id,
+      playerId: player.id,
+      playerName: player.name,
+      submittedAt: Date.now(),
+      orderedIds: [...orderedIds],
+      exactMatches: scored.exactMatches,
+      accuracy: scored.accuracy,
+      isPerfect: scored.isPerfect,
+    };
+
+    this.notify(
+      room,
+      'info',
+      `↕️ ${team.emoji} ${team.name} ha enviado su orden`,
+      `Confirmado por ${player.name}`
+    );
+    this.pushHistory(
+      room,
+      'card',
+      `↕️ ${team.emoji} ${team.name} (${player.name}) envió su orden en "${found.card.title}" — ${scored.exactMatches}/${config.items.length} exactos (${scored.accuracy}%).`,
+      team.id
+    );
+    this.emit(room);
+    return {};
+  }
+
+  public clearOrderingSubmission(roomId: string, teamId: string): void {
+    const room = this.rooms.get(roomId);
+    if (!room || !room.activeCard?.orderingSubmissions) return;
+    delete room.activeCard.orderingSubmissions[teamId];
+    this.emit(room);
+  }
+
   public controlCardTimer(roomId: string, action: 'start' | 'pause' | 'reset', customSeconds?: number): void {
     const room = this.rooms.get(roomId);
     if (!room || !room.activeCard) return;
@@ -1066,6 +1394,14 @@ export class GameManager {
     if (!room || !room.activeCard) return { error: 'No hay tarjeta activa.' };
     const ac = room.activeCard;
 
+    const foundCard = this.findCard(room, ac.categoryId, ac.cardId);
+    if (foundCard?.card.type === 'multiple_choice') {
+      const remainingOpts = 4 - (ac.mcEliminatedIndices?.length ?? 0);
+      if (remainingOpts < 2) {
+        return { error: 'Solo queda 1 opción disponible; no se puede hacer más rebote (mínimo 2 opciones).' };
+      }
+    }
+
     const failedTeam = this.findTeam(room, ac.answeringTeamId);
     if (ac.answeringTeamId && !ac.lockedOutTeamIds.includes(ac.answeringTeamId)) {
       ac.lockedOutTeamIds.push(ac.answeringTeamId);
@@ -1089,6 +1425,9 @@ export class GameManager {
     ac.answeringPlayerId = null;
     ac.answeringPlayerName = null;
     ac.activeBuzzHistoryId = null;
+    ac.mcLastResult = null;
+    ac.mcSelectedIndex = null;
+    ac.mcLastTeamId = null;
     // Pause timer during rebound buzz
     if (ac.timerEndsAt) {
       ac.timerPausedRemaining = Math.max(0, Math.ceil((ac.timerEndsAt - Date.now()) / 1000));
@@ -1422,6 +1761,25 @@ export class GameManager {
     this.emit(room);
   }
 
+  public reorderCategories(roomId: string, orderedCategoryIds: string[]): void {
+    const room = this.rooms.get(roomId);
+    if (!room || !Array.isArray(orderedCategoryIds) || orderedCategoryIds.length === 0) return;
+    const byId = new Map(room.categories.map((c) => [c.id, c]));
+    const next: Category[] = [];
+    for (const id of orderedCategoryIds) {
+      const cat = byId.get(id);
+      if (cat && !next.includes(cat)) {
+        next.push(cat);
+      }
+    }
+    // Append any categories not listed so nothing is ever lost
+    for (const cat of room.categories) {
+      if (!next.includes(cat)) next.push(cat);
+    }
+    room.categories = next;
+    this.emit(room);
+  }
+
   public addCard(roomId: string, categoryId: string, cardData: Partial<Card>): void {
     const room = this.rooms.get(roomId);
     if (!room) return;
@@ -1441,6 +1799,8 @@ export class GameManager {
       timeLimitSeconds: cardData.timeLimitSeconds ?? room.settings.defaultCardTimerSeconds,
       imageUrl: cardData.imageUrl?.trim() || undefined,
       metricConfig: normalizeMetricConfig(cardData.metricConfig),
+      multipleChoiceConfig: normalizeMultipleChoiceConfig(cardData.multipleChoiceConfig),
+      orderingConfig: normalizeOrderingConfig(cardData.orderingConfig),
       status: 'hidden',
     };
     cat.cards.push(card);
@@ -1467,6 +1827,22 @@ export class GameManager {
         found.card.metricConfig = normalized;
       } else {
         delete found.card.metricConfig;
+      }
+    }
+    if ('multipleChoiceConfig' in patch) {
+      const normalized = normalizeMultipleChoiceConfig(patch.multipleChoiceConfig);
+      if (normalized) {
+        found.card.multipleChoiceConfig = normalized;
+      } else {
+        delete found.card.multipleChoiceConfig;
+      }
+    }
+    if ('orderingConfig' in patch) {
+      const normalized = normalizeOrderingConfig(patch.orderingConfig);
+      if (normalized) {
+        found.card.orderingConfig = normalized;
+      } else {
+        delete found.card.orderingConfig;
       }
     }
     if (patch.points !== undefined) {
@@ -1523,6 +1899,8 @@ export class GameManager {
                 timeLimitSeconds: c.timeLimitSeconds ? Number(c.timeLimitSeconds) : 45,
                 imageUrl: c.imageUrl ? String(c.imageUrl) : undefined,
                 metricConfig: normalizeMetricConfig(c.metricConfig),
+                multipleChoiceConfig: normalizeMultipleChoiceConfig(c.multipleChoiceConfig),
+                orderingConfig: normalizeOrderingConfig(c.orderingConfig),
                 status: 'hidden',
               }))
             : [],
@@ -1569,6 +1947,18 @@ export class GameManager {
             ? {
                 ...c.metricConfig,
                 points: c.metricConfig.points.map((pt) => ({ ...pt })),
+              }
+            : undefined,
+          multipleChoiceConfig: c.multipleChoiceConfig
+            ? {
+                ...c.multipleChoiceConfig,
+                options: [...c.multipleChoiceConfig.options] as [string, string, string, string],
+              }
+            : undefined,
+          orderingConfig: c.orderingConfig
+            ? {
+                ...c.orderingConfig,
+                items: c.orderingConfig.items.map((it) => ({ ...it })),
               }
             : undefined,
           status: 'hidden',

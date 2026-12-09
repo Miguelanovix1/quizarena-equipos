@@ -14,10 +14,43 @@ import {
   Loader2,
   Save,
   TrendingUp,
+  ArrowUp,
+  ArrowDown,
+  ListChecks,
+  ArrowUpDown,
 } from 'lucide-react';
-import { Card, CardType, Category, MetricConfig, RoomState } from '../types';
+import {
+  Card,
+  CardType,
+  Category,
+  MetricConfig,
+  MultipleChoiceConfig,
+  OrderingConfig,
+  RoomState,
+} from '../types';
 import { normalizeExternalImageUrl, uploadLocalCardImage } from '../utils/imageUpload';
 import { MetricChart } from './MetricChart';
+
+function createDefaultMultipleChoiceConfig(): MultipleChoiceConfig {
+  return {
+    options: ['Opción A', 'Opción B', 'Opción C', 'Opción D'],
+    correctIndex: 0,
+  };
+}
+
+function createDefaultOrderingConfig(): OrderingConfig {
+  return {
+    direction: 'desc',
+    unit: 'pts',
+    items: [
+      { id: 'ord-1', name: 'Empresa Alpha', value: 95 },
+      { id: 'ord-2', name: 'Empresa Beta', value: 82 },
+      { id: 'ord-3', name: 'Empresa Gamma', value: 64 },
+      { id: 'ord-4', name: 'Empresa Delta', value: 48 },
+      { id: 'ord-5', name: 'Empresa Épsilon', value: 30 },
+    ],
+  };
+}
 
 function createDefaultMetricConfig(): MetricConfig {
   return {
@@ -47,6 +80,7 @@ interface BoardEditorPanelProps {
   onAddCategory: (data: { name: string; icon: string; color: string; rowPoints?: number[] }) => void;
   onUpdateCategory: (categoryId: string, patch: { name?: string; icon?: string; color?: string }) => void;
   onDeleteCategory: (categoryId: string) => void;
+  onReorderCategories: (orderedCategoryIds: string[]) => void;
   onAddCard: (categoryId: string, card: Partial<Card>) => void;
   onUpdateCard: (categoryId: string, cardId: string, patch: Partial<Card>) => void;
   onDeleteCard: (categoryId: string, cardId: string) => void;
@@ -58,11 +92,13 @@ const COLOR_PRESETS = ['#3b82f6', '#a855f7', '#ec4899', '#f59e0b', '#10b981', '#
 const ICON_PRESETS = ['🌍', '🧩', '🎯', '🎬', '🤝', '🧪', '🎵', '⚽', '🧠', '🔥', '🎲', '🎨'];
 const CARD_TYPES: { value: CardType; label: string }[] = [
   { value: 'question', label: '❓ Pregunta' },
+  { value: 'multiple_choice', label: '🔘 Pregunta con opciones (A/B/C/D)' },
+  { value: 'ordering', label: '↕️ Ordenar (Todos los equipos)' },
+  { value: 'metric', label: '📈 Métrica (Dibujar gráfica)' },
   { value: 'riddle', label: '🧩 Acertijo' },
   { value: 'challenge', label: '🎯 Miniprueba' },
   { value: 'speed', label: '⚡ Rapidez' },
   { value: 'creative', label: '🎭 Creatividad' },
-  { value: 'metric', label: '📈 Métrica' },
 ];
 
 export const BoardEditorPanel: React.FC<BoardEditorPanelProps> = ({
@@ -72,6 +108,7 @@ export const BoardEditorPanel: React.FC<BoardEditorPanelProps> = ({
   onAddCategory,
   onUpdateCategory,
   onDeleteCategory,
+  onReorderCategories,
   onAddCard,
   onUpdateCard,
   onDeleteCard,
@@ -208,6 +245,14 @@ export const BoardEditorPanel: React.FC<BoardEditorPanelProps> = ({
         editingCard.card.type === 'metric'
           ? editingCard.card.metricConfig || createDefaultMetricConfig()
           : undefined,
+      multipleChoiceConfig:
+        editingCard.card.type === 'multiple_choice'
+          ? editingCard.card.multipleChoiceConfig || createDefaultMultipleChoiceConfig()
+          : undefined,
+      orderingConfig:
+        editingCard.card.type === 'ordering'
+          ? editingCard.card.orderingConfig || createDefaultOrderingConfig()
+          : undefined,
     });
     setUploadError(null);
     setEditingCard(null);
@@ -332,8 +377,16 @@ export const BoardEditorPanel: React.FC<BoardEditorPanelProps> = ({
 
       {/* Categories & Cards Accordion */}
       <div className="space-y-3">
-        {room.categories.map((cat) => {
+        {room.categories.map((cat, catIdx) => {
           const isOpen = expandedCatId === cat.id;
+          const moveCategory = (delta: -1 | 1) => {
+            const targetIdx = catIdx + delta;
+            if (targetIdx < 0 || targetIdx >= room.categories.length) return;
+            const ids = room.categories.map((c) => c.id);
+            const [moved] = ids.splice(catIdx, 1);
+            ids.splice(targetIdx, 0, moved);
+            onReorderCategories(ids);
+          };
           return (
             <div
               key={cat.id}
@@ -344,6 +397,9 @@ export const BoardEditorPanel: React.FC<BoardEditorPanelProps> = ({
                 onClick={() => setExpandedCatId(isOpen ? null : cat.id)}
               >
                 <div className="flex items-center gap-2.5 min-w-0">
+                  <span className="text-[11px] font-mono font-black text-slate-500 w-5 text-center shrink-0">
+                    #{catIdx + 1}
+                  </span>
                   <span
                     className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-lg"
                     style={{ backgroundColor: `${cat.color}44`, border: `1.5px solid ${cat.color}` }}
@@ -355,9 +411,34 @@ export const BoardEditorPanel: React.FC<BoardEditorPanelProps> = ({
                     <div className="text-xs text-slate-400">{cat.cards.length} tarjetas</div>
                   </div>
                 </div>
-                <div className="flex items-center gap-1.5">
+                <div className="flex items-center gap-1">
                   {room.categories.length > 1 && (
-                    <button
+                    <>
+                      <button
+                        type="button"
+                        disabled={catIdx === 0}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          moveCategory(-1);
+                        }}
+                        className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white disabled:opacity-25 cursor-pointer"
+                        title="Mover categoría antes (izquierda en el tablero)"
+                      >
+                        <ArrowUp className="h-4 w-4" />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={catIdx === room.categories.length - 1}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          moveCategory(1);
+                        }}
+                        className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white disabled:opacity-25 cursor-pointer"
+                        title="Mover categoría después (derecha en el tablero)"
+                      >
+                        <ArrowDown className="h-4 w-4" />
+                      </button>
+                      <button
                       type="button"
                       onClick={(e) => {
                         e.stopPropagation();
@@ -370,6 +451,7 @@ export const BoardEditorPanel: React.FC<BoardEditorPanelProps> = ({
                     >
                       <Trash2 className="h-4 w-4" />
                     </button>
+                    </>
                   )}
                   {isOpen ? (
                     <ChevronUp className="h-5 w-5 text-slate-400" />
@@ -433,6 +515,24 @@ export const BoardEditorPanel: React.FC<BoardEditorPanelProps> = ({
                               >
                                 <TrendingUp className="h-3 w-3" />
                                 Métrica
+                              </span>
+                            )}
+                            {card.type === 'multiple_choice' && (
+                              <span
+                                title="Pregunta con 4 opciones A/B/C/D"
+                                className="inline-flex items-center gap-0.5 rounded bg-indigo-500/20 border border-indigo-400/40 px-1.5 py-0.5 text-[10px] font-bold text-indigo-300"
+                              >
+                                <ListChecks className="h-3 w-3" />
+                                Opciones
+                              </span>
+                            )}
+                            {card.type === 'ordering' && (
+                              <span
+                                title="Ordenar tarjetas (todos los equipos)"
+                                className="inline-flex items-center gap-0.5 rounded bg-violet-500/20 border border-violet-400/40 px-1.5 py-0.5 text-[10px] font-bold text-violet-300"
+                              >
+                                <ArrowUpDown className="h-3 w-3" />
+                                Ordenar
                               </span>
                             )}
                             {card.imageUrl && (
@@ -545,6 +645,14 @@ export const BoardEditorPanel: React.FC<BoardEditorPanelProps> = ({
                           nextType === 'metric'
                             ? editingCard.card.metricConfig || createDefaultMetricConfig()
                             : editingCard.card.metricConfig,
+                        multipleChoiceConfig:
+                          nextType === 'multiple_choice'
+                            ? editingCard.card.multipleChoiceConfig || createDefaultMultipleChoiceConfig()
+                            : editingCard.card.multipleChoiceConfig,
+                        orderingConfig:
+                          nextType === 'ordering'
+                            ? editingCard.card.orderingConfig || createDefaultOrderingConfig()
+                            : editingCard.card.orderingConfig,
                       },
                     });
                   }}
@@ -610,6 +718,252 @@ export const BoardEditorPanel: React.FC<BoardEditorPanelProps> = ({
                 className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
               />
             </div>
+
+            {/* MULTIPLE CHOICE CONFIGURATOR (A, B, C, D) */}
+            {editingCard.card.type === 'multiple_choice' && (() => {
+              const mc: MultipleChoiceConfig =
+                editingCard.card.multipleChoiceConfig || createDefaultMultipleChoiceConfig();
+              const letters = ['A', 'B', 'C', 'D'];
+              const updateOpt = (idx: number, val: string) => {
+                const nextOpts = [...mc.options] as [string, string, string, string];
+                nextOpts[idx] = val;
+                setEditingCard((prev) =>
+                  prev
+                    ? {
+                        ...prev,
+                        card: {
+                          ...prev.card,
+                          multipleChoiceConfig: { ...mc, options: nextOpts },
+                        },
+                      }
+                    : null
+                );
+              };
+              const setCorrect = (idx: number) => {
+                setEditingCard((prev) =>
+                  prev
+                    ? {
+                        ...prev,
+                        card: {
+                          ...prev.card,
+                          multipleChoiceConfig: { ...mc, correctIndex: idx },
+                        },
+                      }
+                    : null
+                );
+              };
+              return (
+                <div className="rounded-2xl border border-indigo-500/40 bg-indigo-950/25 p-3.5 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-black uppercase tracking-wider text-indigo-300 flex items-center gap-1.5">
+                      <ListChecks className="h-4 w-4" />
+                      4 Opciones (Marca cuál es la correcta)
+                    </span>
+                    <span className="text-[11px] font-bold text-emerald-300">
+                      Correcta: {letters[mc.correctIndex]}
+                    </span>
+                  </div>
+                  <div className="space-y-2">
+                    {[0, 1, 2, 3].map((idx) => {
+                      const isRight = mc.correctIndex === idx;
+                      return (
+                        <div
+                          key={idx}
+                          className={`flex items-center gap-2 rounded-xl border p-1.5 ${
+                            isRight
+                              ? 'border-emerald-400/70 bg-emerald-950/40'
+                              : 'border-slate-800 bg-slate-950/70'
+                          }`}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => setCorrect(idx)}
+                            className={`h-8 w-8 shrink-0 rounded-lg text-xs font-black transition cursor-pointer ${
+                              isRight
+                                ? 'bg-emerald-500 text-slate-950'
+                                : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                            }`}
+                            title="Marcar como opción correcta"
+                          >
+                            {letters[idx]}
+                          </button>
+                          <input
+                            type="text"
+                            value={mc.options[idx] || ''}
+                            onChange={(e) => updateOpt(idx, e.target.value)}
+                            placeholder={`Texto de la opción ${letters[idx]}...`}
+                            className="flex-1 min-w-0 bg-transparent px-2 py-1 text-xs sm:text-sm font-semibold text-white focus:outline-none"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setCorrect(idx)}
+                            className={`shrink-0 rounded-lg px-2 py-1 text-[10px] font-extrabold uppercase cursor-pointer ${
+                              isRight
+                                ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/40'
+                                : 'bg-slate-800/80 text-slate-400 hover:text-white'
+                            }`}
+                          >
+                            {isRight ? '✅ Correcta' : 'Elegir'}
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                  <p className="text-[11px] text-slate-400">
+                    Si un equipo falla, la opción queda tachada y puedes rebotar a otro equipo a mitad de puntos hasta que queden 2 opciones (50%).
+                  </p>
+                </div>
+              );
+            })()}
+
+            {/* ORDERING CONFIGURATOR (All teams sort items asc/desc by hidden points) */}
+            {editingCard.card.type === 'ordering' && (() => {
+              const oc: OrderingConfig =
+                editingCard.card.orderingConfig || createDefaultOrderingConfig();
+              const updateOc = (patch: Partial<OrderingConfig>) => {
+                setEditingCard((prev) =>
+                  prev
+                    ? {
+                        ...prev,
+                        card: {
+                          ...prev.card,
+                          orderingConfig: { ...oc, ...patch },
+                        },
+                      }
+                    : null
+                );
+              };
+              const updateItem = (idx: number, field: 'name' | 'value', raw: string) => {
+                const nextItems = oc.items.map((it, i) =>
+                  i === idx
+                    ? { ...it, [field]: field === 'name' ? raw : raw === '' ? 0 : Number(raw) }
+                    : it
+                );
+                updateOc({ items: nextItems });
+              };
+              const addItem = () => {
+                updateOc({
+                  items: [
+                    ...oc.items,
+                    {
+                      id: `ord-${Date.now().toString(36)}-${oc.items.length}`,
+                      name: `Elemento ${oc.items.length + 1}`,
+                      value: 50,
+                    },
+                  ],
+                });
+              };
+              const removeItem = (idx: number) => {
+                if (oc.items.length <= 2) return;
+                updateOc({ items: oc.items.filter((_, i) => i !== idx) });
+              };
+
+              return (
+                <div className="rounded-2xl border border-violet-500/40 bg-violet-950/20 p-3.5 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-black uppercase tracking-wider text-violet-300 flex items-center gap-1.5">
+                      <ArrowUpDown className="h-4 w-4" />
+                      Lista a Ordenar (Todos los equipos a la vez)
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => updateOc(createDefaultOrderingConfig())}
+                      className="rounded-lg border border-violet-500/40 bg-violet-950/70 hover:bg-violet-900/70 px-2.5 py-1 text-[11px] font-bold text-violet-200 cursor-pointer"
+                    >
+                      Cargar ejemplo Empresas
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <div>
+                      <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">
+                        Sentido del orden
+                      </label>
+                      <select
+                        value={oc.direction}
+                        onChange={(e) =>
+                          updateOc({ direction: e.target.value === 'asc' ? 'asc' : 'desc' })
+                        }
+                        className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs font-bold text-white"
+                      >
+                        <option value="asc">⬆️ Ascendente (de menor a mayor)</option>
+                        <option value="desc">⬇️ Descendente (de mayor a menor)</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">
+                        Unidad al revelar (ej. pts, M€, años)
+                      </label>
+                      <input
+                        type="text"
+                        value={oc.unit || ''}
+                        onChange={(e) => updateOc({ unit: e.target.value })}
+                        placeholder="pts"
+                        className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs font-bold text-white"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] font-bold uppercase text-slate-400">
+                        Nombre (visible) → Puntuación real (oculta hasta revelar)
+                      </span>
+                      <button
+                        type="button"
+                        onClick={addItem}
+                        className="inline-flex items-center gap-1 rounded-lg bg-violet-600 hover:bg-violet-500 px-2.5 py-1 text-[11px] font-extrabold text-white cursor-pointer"
+                      >
+                        <Plus className="h-3 w-3" />
+                        Añadir elemento
+                      </button>
+                    </div>
+
+                    <div className="max-h-48 overflow-y-auto space-y-1.5 pr-1">
+                      {oc.items.map((it, idx) => (
+                        <div
+                          key={it.id}
+                          className="flex items-center gap-2 rounded-lg border border-slate-800 bg-slate-950/70 px-2 py-1.5"
+                        >
+                          <span className="w-5 text-center text-[11px] font-mono text-slate-500 shrink-0">
+                            {idx + 1}
+                          </span>
+                          <input
+                            type="text"
+                            value={it.name}
+                            onChange={(e) => updateItem(idx, 'name', e.target.value)}
+                            placeholder="Nombre (ej. Apple, Zara...)"
+                            className="flex-1 min-w-0 rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-xs font-bold text-white"
+                          />
+                          <input
+                            type="number"
+                            step="any"
+                            value={it.value ?? 0}
+                            onChange={(e) => updateItem(idx, 'value', e.target.value)}
+                            placeholder="Puntos"
+                            className="w-24 rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-xs font-mono font-bold text-amber-300"
+                          />
+                          {oc.items.length > 2 && (
+                            <button
+                              type="button"
+                              onClick={() => removeItem(idx)}
+                              className="rounded p-1 text-slate-400 hover:text-rose-300 cursor-pointer"
+                              title="Eliminar elemento"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  <p className="text-[11px] text-slate-400">
+                    Los jugadores solo verán los nombres barajados aleatoriamente y tendrán que ordenarlos. Al revelar, se muestran las puntuaciones reales y el ranking de todos los equipos.
+                  </p>
+                </div>
+              );
+            })()}
 
             {/* METRIC GRAPH CONFIGURATOR (only shown when type === 'metric') */}
             {editingCard.card.type === 'metric' && (() => {

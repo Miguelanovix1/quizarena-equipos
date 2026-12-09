@@ -19,6 +19,8 @@ import {
 } from 'lucide-react';
 import { Card, Category, RoomState, Team } from '../types';
 import { MetricChart } from './MetricChart';
+import { MultipleChoicePanel } from './MultipleChoicePanel';
+import { OrderingPanel } from './OrderingPanel';
 
 interface CardModalProps {
   room: RoomState;
@@ -36,6 +38,9 @@ interface CardModalProps {
   onTimerControl?: (action: 'start' | 'pause' | 'reset', seconds?: number) => void;
   onSubmitMetric?: (values: number[]) => void;
   onClearMetricSubmission?: (teamId: string) => void;
+  onSubmitMultipleChoice?: (optionIndex: number) => void;
+  onSubmitOrdering?: (orderedIds: string[]) => void;
+  onClearOrderingSubmission?: (teamId: string) => void;
 }
 
 const CARD_TYPE_META: Record<Card['type'], { label: string; badge: string }> = {
@@ -45,6 +50,8 @@ const CARD_TYPE_META: Record<Card['type'], { label: string; badge: string }> = {
   speed: { label: '⚡ Rapidez', badge: 'bg-amber-500/20 text-amber-300 border-amber-400/40' },
   creative: { label: '🎭 Creatividad', badge: 'bg-emerald-500/20 text-emerald-300 border-emerald-400/40' },
   metric: { label: '📈 Métrica', badge: 'bg-cyan-500/20 text-cyan-300 border-cyan-400/40' },
+  multiple_choice: { label: '🔘 Opciones', badge: 'bg-indigo-500/20 text-indigo-300 border-indigo-400/40' },
+  ordering: { label: '↕️ Ordenar', badge: 'bg-violet-500/20 text-violet-300 border-violet-400/40' },
 };
 
 export const CardModal: React.FC<CardModalProps> = ({
@@ -63,6 +70,9 @@ export const CardModal: React.FC<CardModalProps> = ({
   onTimerControl,
   onSubmitMetric,
   onClearMetricSubmission,
+  onSubmitMultipleChoice,
+  onSubmitOrdering,
+  onClearOrderingSubmission,
 }) => {
   const ac = room.activeCard;
   const [timerLeft, setTimerLeft] = React.useState<number | null>(null);
@@ -240,6 +250,55 @@ export const CardModal: React.FC<CardModalProps> = ({
                 }
                 onSubmit={onSubmitMetric}
                 onClearSubmission={onClearMetricSubmission}
+              />
+            </div>
+          )}
+
+          {/* Multiple Choice Options Panel (A, B, C, D) */}
+          {card.type === 'multiple_choice' && card.multipleChoiceConfig && (
+            <div className="mt-4">
+              <MultipleChoicePanel
+                config={card.multipleChoiceConfig}
+                eliminatedIndices={ac.mcEliminatedIndices || []}
+                selectedIndex={ac.mcSelectedIndex ?? null}
+                lastResult={ac.mcLastResult ?? null}
+                lastTeam={teamById(ac.mcLastTeamId)}
+                answeringTeam={answeringTeam}
+                canAnswer={
+                  role === 'player' &&
+                  Boolean(myTeamId) &&
+                  Boolean(ac.answeringTeamId) &&
+                  myTeamId === ac.answeringTeamId &&
+                  !ac.lockedOutTeamIds.includes(myTeamId!) &&
+                  ac.mcLastResult !== 'correct'
+                }
+                isAdmin={role === 'admin'}
+                showSolution={ac.answerRevealed}
+                onSelectOption={onSubmitMultipleChoice}
+              />
+            </div>
+          )}
+
+          {/* Ordering Panel (all teams participate simultaneously!) */}
+          {card.type === 'ordering' && card.orderingConfig && (
+            <div className="mt-4">
+              <OrderingPanel
+                config={card.orderingConfig}
+                teams={room.teams}
+                submissions={ac.orderingSubmissions || {}}
+                myTeamId={myTeamId}
+                isAdmin={role === 'admin'}
+                showSolution={ac.answerRevealed}
+                canSubmit={
+                  role === 'player' &&
+                  Boolean(myTeamId) &&
+                  !ac.answerRevealed &&
+                  (battle
+                    ? myTeamId === battle.challengerTeamId || myTeamId === battle.defenderTeamId
+                    : true)
+                }
+                onSubmitOrder={onSubmitOrdering}
+                onClearSubmission={onClearOrderingSubmission}
               />
             </div>
           )}
@@ -492,18 +551,32 @@ export const CardModal: React.FC<CardModalProps> = ({
                     </span>
                   </button>
 
-                  <button
-                    type="button"
-                    onClick={() => onJudgeWrongRebound?.(true)}
-                    className="flex items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-amber-600 to-orange-600 hover:from-amber-500 hover:to-orange-500 px-4 py-3.5 text-sm sm:text-base font-black text-white shadow-lg shadow-orange-900/30 transition active:scale-95 cursor-pointer"
-                  >
-                    <RotateCcw className="h-5 w-5" />
-                    <span>
-                      {remainingTeamsCount > 0
-                        ? `FALLO + REBOTE (→ ${nextReboundPoints} pts)`
-                        : 'FALLO (Sin más rebotes)'}
-                    </span>
-                  </button>
+                  {(() => {
+                    const mcRemaining =
+                      card.type === 'multiple_choice'
+                        ? 4 - (ac.mcEliminatedIndices?.length ?? 0)
+                        : 4;
+                    const mcReboundBlocked = card.type === 'multiple_choice' && mcRemaining < 2;
+                    return (
+                      <button
+                        type="button"
+                        disabled={mcReboundBlocked}
+                        onClick={() => onJudgeWrongRebound?.(true)}
+                        className="flex items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-amber-600 to-orange-600 hover:from-amber-500 hover:to-orange-500 disabled:opacity-40 disabled:cursor-not-allowed px-4 py-3.5 text-sm sm:text-base font-black text-white shadow-lg shadow-orange-900/30 transition active:scale-95 cursor-pointer"
+                      >
+                        <RotateCcw className="h-5 w-5" />
+                        <span>
+                          {mcReboundBlocked
+                            ? 'SIN REBOTE (Solo queda 1 opción)'
+                            : remainingTeamsCount > 0
+                              ? card.type === 'multiple_choice' && ac.mcLastResult === 'wrong'
+                                ? `LANZAR REBOTE (→ ${nextReboundPoints} pts · ${mcRemaining} opc.)`
+                                : `FALLO + REBOTE (→ ${nextReboundPoints} pts)`
+                              : 'FALLO (Sin más rebotes)'}
+                        </span>
+                      </button>
+                    );
+                  })()}
                 </div>
 
                 {/* Launch Answer Buzz Button */}
@@ -535,7 +608,10 @@ export const CardModal: React.FC<CardModalProps> = ({
                     {ac.hintRevealed ? 'Ocultar Pista' : 'Mostrar Pista'}
                   </button>
                 )}
-                {(card.answer || card.type === 'metric') && (
+                {(card.answer ||
+                  card.type === 'metric' ||
+                  card.type === 'multiple_choice' ||
+                  card.type === 'ordering') && (
                   <button
                     type="button"
                     onClick={onToggleAnswer}
@@ -549,10 +625,16 @@ export const CardModal: React.FC<CardModalProps> = ({
                     {ac.answerRevealed
                       ? card.type === 'metric'
                         ? 'Ocultar Comparativa'
-                        : 'Ocultar Respuesta'
+                        : card.type === 'ordering'
+                          ? 'Ocultar Orden Real'
+                          : 'Ocultar Respuesta'
                       : card.type === 'metric'
                         ? 'Revelar Gráfica Real y Comparativa'
-                        : 'Revelar Respuesta a Todos'}
+                        : card.type === 'ordering'
+                          ? 'Revelar Orden Real y Resultados'
+                          : card.type === 'multiple_choice'
+                            ? 'Revelar Opción Correcta'
+                            : 'Revelar Respuesta a Todos'}
                   </button>
                 )}
               </div>
